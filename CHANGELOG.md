@@ -13,6 +13,15 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Core: one corrupt or broken message no longer drops the camera connection.
+  Messages are split off the stream by their header first, so a body that
+  cannot be parsed costs only that message, and after corruption neolink looks
+  for the next message instead of reconnecting. Video skips to the next frame
+  the same way, and sizes that cannot be real are not waited for. From
+  victorpicaud/neolink
+  [`d6612af`](https://github.com/victorpicaud/neolink/commit/d6612af3bd4b1a178f66dd295af39f2ed5d4092c)
+  by victorpicaud.
+  ([#28](https://github.com/calebdame/neolink-hub/pull/28))
 - Core: a reader that falls behind no longer stalls the whole camera
   connection. One full queue, such as a video stream behind a slow client,
   used to hold up every other message, ping replies included, until the camera
