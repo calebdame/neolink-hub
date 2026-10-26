@@ -13,6 +13,15 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Core: requests the camera never answers now fail after 15 seconds and are
+  tried once more, instead of waiting forever. A camera has 10 seconds to
+  accept a connection (it was about two minutes), and TCP keepalive notices a
+  camera that lost power. The TCP discovery probe uses the configured login
+  instead of the factory one, which could count as failed logins. From
+  victorpicaud/neolink
+  [`a0b0f42`](https://github.com/victorpicaud/neolink/commit/a0b0f42c9562a80922abbd13be4c41a346f42b47)
+  by victorpicaud.
+  ([#29](https://github.com/calebdame/neolink-hub/pull/29))
 - Core: one corrupt or broken message no longer drops the camera connection.
   Messages are split off the stream by their header first, so a body that
   cannot be parsed costs only that message, and after corruption neolink looks
