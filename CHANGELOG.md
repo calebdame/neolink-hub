@@ -13,6 +13,19 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Core: a camera message whose XML neolink cannot parse fails only the request
+  waiting for it, instead of dropping the camera connection with every stream
+  on it. The warning no longer dumps the message, which could hold
+  credentials. A payload offset or encrypted length past the end of a message
+  is a parse error or is clamped, and any answer to a
+  ping counts as the camera being there. From victorpicaud/neolink
+  [`78364aa`](https://github.com/victorpicaud/neolink/commit/78364aa227ccc521e295c47da77ee60b6b3464c1),
+  with parts of
+  [`13156dc`](https://github.com/victorpicaud/neolink/commit/13156dc3c979115c7e4491c2b6420bac59099b2a)
+  and
+  [`9104aee`](https://github.com/victorpicaud/neolink/commit/9104aeee5b936e92ffa46528ec75798ee447b4b6),
+  by victorpicaud.
+  ([#26](https://github.com/calebdame/neolink-hub/pull/26))
 - RTSP: a camera stream that is connected but sends no frames is restarted
   after 10 seconds (`stall_timeout` in `[stream_hub]`). Before, a stream that
   stalled after a camera reconnect stayed dead until every client had been
