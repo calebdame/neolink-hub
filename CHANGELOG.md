@@ -13,6 +13,17 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Core: a reader that falls behind no longer stalls the whole camera
+  connection. One full queue, such as a video stream behind a slow client,
+  used to hold up every other message, ping replies included, until the camera
+  was taken for gone. Only that stream now ends, and video resumes at a
+  keyframe. Also: a connection the camera closes is noticed at once, a logout
+  is sent before the connection closes, a motion alarm is no longer missed
+  because its message number changed, and listening to the floodlight status
+  again no longer drops the connection. From victorpicaud/neolink
+  [`48b2af4`](https://github.com/victorpicaud/neolink/commit/48b2af4e186ad9713199297eba44f223844bed8e)
+  by victorpicaud.
+  ([#27](https://github.com/calebdame/neolink-hub/pull/27))
 - Core: a camera message whose XML neolink cannot parse fails only the request
   waiting for it, instead of dropping the camera connection with every stream
   on it. The warning no longer dumps the message, which could hold
