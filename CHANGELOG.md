@@ -13,6 +13,14 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Connecting to a camera and logging in, discovery included, is limited to 60
+  seconds, after which neolink tries again. An attempt that hung used to hold
+  the camera up until neolink was restarted. Camera host names are looked up
+  without blocking other work, within 10 seconds, and may be given without a
+  port. From victorpicaud/neolink
+  [`138abbd`](https://github.com/victorpicaud/neolink/commit/138abbd45ae328dd34fac0120007b788026d78f2)
+  by victorpicaud.
+  ([#30](https://github.com/calebdame/neolink-hub/pull/30))
 - Core: requests the camera never answers now fail after 15 seconds and are
   tried once more, instead of waiting forever. A camera has 10 seconds to
   accept a connection (it was about two minutes), and TCP keepalive notices a
