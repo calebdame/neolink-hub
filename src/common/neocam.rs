@@ -238,12 +238,33 @@ impl NeoCam {
                     AnyResult::Ok(())
                 },
                 v = async {
-                    let uid = uid_instance.run_task(|cam| Box::pin(async move {
-                        let uid = cam.uid().await?;
-                        Ok(uid)
-                    })).await?;
-                    uid_tx.send_replace(Some(uid));
-                    AnyResult::Ok(())
+                    // One failure used to end this for good, and every
+                    // request for the UID then waited forever
+                    let mut delay = Duration::from_secs(1);
+                    let mut uid = uid_instance.run_task(|cam| Box::pin(async move {
+                        Ok(cam.uid().await?)
+                    })).await;
+                    loop {
+                        match uid {
+                            Ok(uid) => {
+                                uid_tx.send_replace(Some(uid));
+                                break AnyResult::Ok(());
+                            }
+                            Err(e) if matches!(e.downcast_ref::<neolink_core::Error>(), Some(neolink_core::Error::CameraServiceUnavailable { .. })) => {
+                                log::debug!("The camera does not tell its UID: {e:#}");
+                                break AnyResult::Ok(());
+                            }
+                            Err(e) => {
+                                log::debug!("Could not get the camera's UID, retrying in {delay:?}: {e:#}");
+                                sleep(delay).await;
+                                delay = (delay * 2).min(Duration::from_secs(300));
+                            }
+                        }
+                        // Without keeping a battery camera awake for it
+                        uid = uid_instance.run_passive_task(|cam| Box::pin(async move {
+                            Ok(cam.uid().await?)
+                        })).await;
+                    }
                 } => v,
             }
         });
