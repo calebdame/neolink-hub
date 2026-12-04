@@ -94,9 +94,11 @@ RUN gst-inspect-1.0; \
     "/usr/local/bin/neolink" --version && \
     mkdir -m 0700 /root/.config/
 
-ENV NEO_LINK_MODE="rtsp" NEO_LINK_PORT=8554
+# NEO_LINK_PORT is not set here: when set it overrides bind_port from the
+# config file, so a default would hide the configured port.
+ENV NEO_LINK_MODE="rtsp"
 
 CMD /usr/local/bin/neolink "${NEO_LINK_MODE}" --config /etc/neolink.toml
 ENTRYPOINT ["/entrypoint.sh"]
-EXPOSE ${NEO_LINK_PORT}
+EXPOSE 8554
 
