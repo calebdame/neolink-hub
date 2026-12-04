@@ -13,6 +13,13 @@ links to the pull request that made the change.
 
 ### Added
 
+- MQTT: `publish_config` and `accept_config` options in `[mqtt]` to stop
+  publishing the config (retained) to `neolink/config` and to ignore configs
+  received there. Both default to `true` (previous behaviour); turning both
+  off is recommended on shared brokers (upstream issue #238). From upstream
+  PR [#431](https://github.com/QuantumEntangledAndy/neolink/pull/431) by
+  mastalavista.
+  ([#13](https://github.com/calebdame/neolink-hub/pull/13))
 - Version `0.6.3-hub.1`: the crate version carries a `-hub.N` suffix and the
   startup log reads `neolink-hub <version> (<commit>)`, with the commit taken
   from the Docker build, GitHub Actions or git. Issue templates point
