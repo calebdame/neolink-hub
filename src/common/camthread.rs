@@ -76,6 +76,15 @@ impl NeoCamThread {
                             log::trace!("Pings not supported: {reply:?}: {why}");
                             futures::future::pending().await
                         },
+                        Ok(Err(neolink_core::Error::CameraServiceUnavailable { id, code: 400 }))
+                            if id == neolink_core::bc::model::MSG_ID_PING =>
+                        {
+                            // Some cameras (e.g. a Go PT 4G) reject the ping
+                            // with 400. That means pings are not supported,
+                            // not that the connection is broken.
+                            log::debug!("Pings not supported: the camera replied 400");
+                            futures::future::pending().await
+                        },
                         Ok(Err(e)) => {
                             break Err(e.into());
                         },
