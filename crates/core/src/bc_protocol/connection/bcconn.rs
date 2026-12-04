@@ -89,14 +89,15 @@ impl BcConnection {
         rx_thread.spawn(async move {
             tokio::select! {
                 _ = thread_cancel.cancelled() => Result::Ok(()),
-                v = async {
-                    loop {
-                        if let n @ Err(_) = poller.run().await {
-                            trace!("Polling has ended");
-                            return n;
-                        }
-                    }
-                }=> v
+                // Run the poller once. Poller::run() loops over all commands
+                // itself and returns only on a terminal event: an error, or
+                // Ok(()) once its command channel is closed because the
+                // connection is being torn down. Calling it again in a loop
+                // returned Ok(()) at once every time, spinning a core at 100 %.
+                v = poller.run() => {
+                    trace!("Polling has ended");
+                    v
+                }
             }
         });
 
