@@ -28,6 +28,12 @@ links to the pull request that made the change.
   add-on, checks that its version matches the crate version (the image tag
   it pulls) and tests the generated config.
   ([#21](https://github.com/calebdame/neolink-hub/pull/21))
+- Docs: [docs/small-devices.md](docs/small-devices.md) with measured CPU and
+  memory use and the settings that reduce memory on small devices:
+  `_RJEM_MALLOC_CONF=narenas:1` (one allocator arena; about 25 MB less on 4
+  cores, 80 MB less on 16 cores, same CPU), `TOKIO_WORKER_THREADS`, serving
+  only selected streams, and a smaller GOP cache. Defaults are unchanged.
+  ([#20](https://github.com/calebdame/neolink-hub/pull/20))
 - Docker: the published image is multi-arch, `linux/amd64` and
   `linux/arm64`, so it runs on 64-bit Raspberry Pi and other ARM boards.
   Each architecture is built natively on its own GitHub runner and the tags

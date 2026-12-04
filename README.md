@@ -72,6 +72,11 @@ The container reads two environment variables:
 
 A Kubernetes example is in [kubernetes/manifest.yaml](kubernetes/manifest.yaml).
 
+For Raspberry Pi and other small devices, see
+[docs/small-devices.md](docs/small-devices.md) for measured resource use and
+the settings that reduce it (allocator arenas, worker threads, served
+streams, GOP cache size).
+
 #### Image contents
 
 The image is based on `debian:bookworm-slim` and contains only the GStreamer
