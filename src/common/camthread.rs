@@ -216,11 +216,13 @@ async fn update_camera_time(camera: &BcCamera, name: &str, update_time: bool) ->
         log::warn!("{}: Camera has no time set, Updating", name);
     }
     if update {
-        use std::time::SystemTime;
-        let new_time = SystemTime::now();
+        // Keep the camera's own timezone: send the current time in the
+        // camera's UTC offset (UTC if the camera had no time set)
+        let offset = cam_time.map(|t| t.offset()).unwrap_or(time::UtcOffset::UTC);
+        let new_time = time::OffsetDateTime::now_utc().to_offset(offset);
 
-        log::info!("{}: Setting time to {:?}", name, new_time);
-        match camera.set_time(new_time.into()).await {
+        log::info!("{}: Setting time to {}", name, new_time);
+        match camera.set_time(new_time).await {
             Ok(_) => {
                 let cam_time = camera.get_time().await?;
                 if let Some(time) = cam_time {
