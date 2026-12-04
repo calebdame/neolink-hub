@@ -8,7 +8,8 @@ fn main() {
 
 fn build_ver() {
     let cargo_ver = env::var("CARGO_PKG_VERSION").unwrap();
-    let version = git_ver().unwrap_or(format!("{} (unknown commit)", cargo_ver));
+    let commit = commit_ver().unwrap_or_else(|| "unknown commit".to_string());
+    let version = format!("{} ({})", cargo_ver, commit);
 
     println!("cargo:rustc-env=NEOLINK_VERSION={}", version);
     println!(
@@ -17,32 +18,34 @@ fn build_ver() {
     );
 }
 
-fn git_ver() -> Option<String> {
-    github_ver().or_else(git_cmd_ver)
+/// Short hash of the commit being built: from NEOLINK_COMMIT (set by the
+/// Docker build), GITHUB_SHA (GitHub Actions) or git itself.
+fn commit_ver() -> Option<String> {
+    env_commit("NEOLINK_COMMIT")
+        .or_else(|| env_commit("GITHUB_SHA"))
+        .or_else(git_cmd_ver)
+        .map(|sha| sha.chars().take(7).collect())
+}
+
+fn env_commit(name: &str) -> Option<String> {
+    println!("cargo:rerun-if-env-changed={}", name);
+    env::var(name)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 fn git_cmd_ver() -> Option<String> {
-    let mut git_cmd = Command::new("git");
-    git_cmd.args(["describe", "--tags"]);
-
-    if let Some(true) = git_cmd.status().ok().map(|exit| exit.success()) {
-        println!("cargo:rerun-if-changed=.git/HEAD");
-        git_cmd
-            .output()
-            .ok()
-            .map(|o| String::from_utf8(o.stdout).unwrap())
-    } else {
-        None
-    }
-}
-
-fn github_ver() -> Option<String> {
-    if let Ok(sha1) = env::var("GITHUB_SHA") {
-        println!("cargo:rerun-if-env-changed=GITHUB_SHA");
-        Some(sha1)
-    } else {
-        None
-    }
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    String::from_utf8(output.stdout)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 #[cfg(target_os = "windows")]
