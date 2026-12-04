@@ -9,6 +9,11 @@ links to the pull request that made the change.
 
 ### Added
 
+- Tests: unit tests for the stream hub (GOP cache bounds, late joiners
+  starting at the last keyframe without a gap to live frames, stale cache,
+  idle stop timing). The idle stop decision moved into a small `IdleStop`
+  helper so it can be tested without a camera.
+  ([#8](https://github.com/calebdame/neolink-hub/pull/8))
 - Config: `[stream_hub]` and per camera `[cameras.stream_hub]` settings to turn
   the stream hub off (one camera stream per client, as before), and to set the
   GOP cache limits (`gop_max_frames`, `gop_max_bytes`) and the idle stop delay
