@@ -14,7 +14,7 @@ links to the pull request that made the change.
 ### Added
 
 - Home Assistant add-on: per camera `audio` option (video-only streams).
-  ([#PR](https://github.com/calebdame/neolink-hub/pull/PR))
+  ([#24](https://github.com/calebdame/neolink-hub/pull/24))
 - Config: per camera `audio = false` serves video-only RTSP streams (less CPU;
   for NVRs such as XProtect that reject the audio codec, upstream issue #302).
   Based on upstream PR
