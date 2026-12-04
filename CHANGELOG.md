@@ -21,7 +21,7 @@ links to the pull request that made the change.
   use is unchanged. The image gains `jq` (about 1 MB) for this. CI lints the
   add-on, checks that its version matches the crate version (the image tag
   it pulls) and tests the generated config.
-  ([#PR](https://github.com/calebdame/neolink-hub/pull/PR))
+  ([#21](https://github.com/calebdame/neolink-hub/pull/21))
 - Docker: the published image is multi-arch, `linux/amd64` and
   `linux/arm64`, so it runs on 64-bit Raspberry Pi and other ARM boards.
   Each architecture is built natively on its own GitHub runner and the tags
