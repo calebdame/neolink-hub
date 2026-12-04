@@ -7,6 +7,14 @@ links to the pull request that made the change.
 
 ## Unreleased
 
+### Fixed
+
+- RTSP: stop leaking a `GstBufferPool` (and its socket pair) for every distinct
+  frame size. Long-running RTSP clients made the process leak hundreds of file
+  descriptors and tens of MB of memory per minute until it was killed. Frames
+  are now wrapped in a GStreamer buffer directly, without a pool or a copy.
+  ([#3](https://github.com/calebdame/neolink-hub/pull/3))
+
 ### Changed
 
 - Docs: rewrote the README for neolink-hub (installation from the GHCR image
