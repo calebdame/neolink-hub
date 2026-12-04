@@ -21,6 +21,9 @@ use neolink_core::{
 use tokio::{sync::mpsc::channel as mpsc, task::JoinHandle};
 
 use crate::{common::NeoInstance, rtsp::gst::NeoMediaFactory, AnyResult};
+use tokio::sync::broadcast;
+
+use super::hub::{StreamHub, Subscription};
 
 /// Key of the per-client teardown flag that is attached to the media bin
 /// so that the `unprepared` signal of the RTSPMedia can stop the feeder.
@@ -32,6 +35,8 @@ const CLIENT_START_TIMEOUT: Duration = Duration::from_secs(20);
 /// is considered dead (e.g. torn down but never finalised) and the feeder
 /// stops, releasing the camera stream.
 const FLUSHING_TIMEOUT: Duration = Duration::from_secs(30);
+/// Re-read the camera's stream info (bitrate/fps tables) after this long
+const STREAM_INFO_MAX_AGE: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug)]
 pub enum AudioType {
@@ -177,197 +182,63 @@ pub(super) async fn make_factory(
     // Create the task that creates the pipelines
     let thread = tokio::task::spawn(async move {
         let name = camera.config().await?.borrow().name.clone();
+        // One camera stream shared by all clients of this stream, with the
+        // current GOP cached for fast client start up
+        let hub = Arc::new(StreamHub::new());
+        // Stream info (bitrate/fps tables) cached between clients
+        let mut base_config: Option<(StreamConfig, Instant)> = None;
 
-        while let Some(msg) = client_rx.recv().await {
-            match msg {
-                ClientMsg::NewClient { element, reply } => {
-                    log::debug!("New client for {name}::{stream}");
-                    let camera = camera.clone();
-                    let name = name.clone();
-                    tokio::task::spawn(async move {
-                        clear_bin(&element)?;
-                        log::trace!("{name}::{stream}: Starting camera");
-
-                        // Start the camera
-                        let config = camera.config().await?.borrow().clone();
-                        let mut media_rx = camera.stream_while_live(stream).await?;
-
-                        log::trace!("{name}::{stream}: Learning camera stream type");
-                        // Learn the camera data type
-                        let mut buffer = vec![];
-                        let mut frame_count = 0usize;
-
-                        let mut stream_config = tokio::time::timeout(
-                            CLIENT_START_TIMEOUT,
-                            StreamConfig::new(&camera, stream),
-                        )
-                        .await
-                        .with_context(|| format!("{name}::{stream}: Timeout getting stream info"))??;
-                        let learn = async {
-                            while let Some(media) = media_rx.recv().await {
-                                stream_config.update_from_media(&media);
-                                buffer.push(media);
-                                if frame_count > 10
-                                    || (stream_config.vid_type.is_some()
-                                        && stream_config.aud_type.is_some())
-                                {
-                                    break;
+        let clients = async {
+            while let Some(msg) = client_rx.recv().await {
+                match msg {
+                    ClientMsg::NewClient { element, reply } => {
+                        log::debug!("New client for {name}::{stream}");
+                        if base_config
+                            .as_ref()
+                            .map(|(_, t)| t.elapsed() > STREAM_INFO_MAX_AGE)
+                            .unwrap_or(true)
+                        {
+                            match tokio::time::timeout(
+                                Duration::from_secs(5),
+                                StreamConfig::new(&camera, stream),
+                            )
+                            .await
+                            {
+                                Ok(Ok(c)) => base_config = Some((c, Instant::now())),
+                                Ok(Err(e)) => {
+                                    log::debug!(
+                                        "{name}::{stream}: Could not get stream info: {e:?}"
+                                    )
                                 }
-                                frame_count += 1;
+                                Err(_) => {
+                                    log::debug!("{name}::{stream}: Timeout getting stream info")
+                                }
                             }
+                        }
+                        let Some((stream_config, _)) = base_config.clone() else {
+                            // Dropping reply makes this client fail; it can retry
+                            continue;
                         };
-                        if tokio::time::timeout(CLIENT_START_TIMEOUT, learn).await.is_err() {
-                            log::warn!("{name}::{stream}: Camera sent no frames for a new client in time");
-                            return Err(anyhow!("Timeout waiting for camera frames"));
-                        }
-
-                        log::trace!("{name}::{stream}: Building the pipeline");
-                        // Build the right video pipeline
-                        let vid_src = match stream_config.vid_type.as_ref() {
-                            Some(VideoType::H264) => {
-                                let src = build_h264(&element, &stream_config)?;
-                                AnyResult::Ok(Some(src))
-                            }
-                            Some(VideoType::H265) => {
-                                let src = build_h265(&element, &stream_config)?;
-                                AnyResult::Ok(Some(src))
-                            }
-                            None => {
-                                build_unknown(&element, &config.splash_pattern.to_string())?;
-                                AnyResult::Ok(None)
-                            }
-                        }?;
-
-                        // Build the right audio pipeline
-                        let aud_src = match stream_config.aud_type.as_ref() {
-                            Some(AudioType::Aac) => {
-                                let src = build_aac(&element, &stream_config)?;
-                                AnyResult::Ok(Some(src))
-                            }
-                            Some(AudioType::Adpcm(block_size)) => {
-                                let src = build_adpcm(&element, *block_size, &stream_config)?;
-                                AnyResult::Ok(Some(src))
-                            }
-                            None => AnyResult::Ok(None),
-                        }?;
-
-                        if let Some(app) = vid_src.as_ref() {
-                            app.set_callbacks(
-                                AppSrcCallbacks::builder()
-                                    .seek_data(move |_, _seek_pos| true)
-                                    .build(),
-                            );
-                        }
-                        if let Some(app) = aud_src.as_ref() {
-                            app.set_callbacks(
-                                AppSrcCallbacks::builder()
-                                    .seek_data(move |_, _seek_pos| true)
-                                    .build(),
-                            );
-                        }
-
-                        // Flag set by the RTSPMedia `unprepared` signal (see
-                        // make_factory) once gstreamer tears this media down.
-                        let torn_down = Arc::new(AtomicBool::new(false));
-                        // SAFETY: the value is only ever read back as Arc<AtomicBool>
-                        unsafe {
-                            element.set_data(TEARDOWN_KEY, torn_down.clone());
-                        }
-
-                        log::trace!("{name}::{stream}: Sending pipeline to gstreamer");
-                        // Send the pipeline back to the factory so it can start
-                        if reply.send(element).is_err() {
-                            return Err(anyhow!("{name}::{stream}: Client went away during setup"));
-                        }
-
-                        // Run blocking code on a seperate thread
-                        // This is not an async thread
-                        let rt = tokio::runtime::Handle::current();
-                        std::thread::spawn(move || {
-                            let result = (|| -> AnyResult<&'static str> {
-                                let mut aud_ts = 0u32;
-                                let mut vid_ts = 0u32;
-                                let mut flushing_since: Option<Instant> = None;
-
-                                log::trace!("{name}::{stream}: Sending buffered frames");
-                                for buffered in buffer.drain(..) {
-                                    send_to_sources(
-                                        buffered,
-                                        &vid_src,
-                                        &aud_src,
-                                        &mut vid_ts,
-                                        &mut aud_ts,
-                                        &stream_config,
-                                    )?;
-                                }
-
-                                log::trace!("{name}::{stream}: Sending new frames");
-                                loop {
-                                    if torn_down.load(Ordering::Acquire) {
-                                        return Ok("media torn down");
+                        let camera = camera.clone();
+                        let name = name.clone();
+                        let hub = hub.clone();
+                        tokio::task::spawn(
+                            client_main(camera, stream, name, hub, stream_config, element, reply)
+                                .map(move |r| {
+                                    if let Err(e) = r {
+                                        log::debug!("Client setup failed: {e:?}");
                                     }
-                                    // Wake up at least once a second so that a torn down
-                                    // media is noticed even while the camera sends nothing
-                                    // (e.g. camera offline), instead of keeping the camera
-                                    // stream and this thread alive forever.
-                                    let data = match rt.block_on(async {
-                                        tokio::time::timeout(
-                                            Duration::from_secs(1),
-                                            media_rx.recv(),
-                                        )
-                                        .await
-                                    }) {
-                                        Ok(Some(data)) => data,
-                                        Ok(None) => return Ok("camera stream ended"),
-                                        Err(_) => {
-                                            for app in vid_src.iter().chain(aud_src.iter()) {
-                                                check_live(app)?;
-                                            }
-                                            continue;
-                                        }
-                                    };
-                                    let all_pushed = send_to_sources(
-                                        data,
-                                        &vid_src,
-                                        &aud_src,
-                                        &mut vid_ts,
-                                        &mut aud_ts,
-                                        &stream_config,
-                                    )?;
-                                    if all_pushed {
-                                        if flushing_since.take().is_some() {
-                                            log::debug!("{name}::{stream}: Source accepting frames again");
-                                        }
-                                    } else {
-                                        // Flushing happens briefly while the media is
-                                        // suspended between DESCRIBE and PLAY. If it lasts,
-                                        // the media is dead and we must stop.
-                                        let since = *flushing_since.get_or_insert_with(|| {
-                                            log::debug!("{name}::{stream}: Source is flushing, dropping frames");
-                                            Instant::now()
-                                        });
-                                        if since.elapsed() > FLUSHING_TIMEOUT {
-                                            return Err(anyhow!("App source flushing for over {FLUSHING_TIMEOUT:?}"));
-                                        }
-                                    }
-                                }
-                            })();
-                            match result {
-                                Ok(reason) => log::debug!("{name}::{stream}: Client pipeline stopped: {reason}"),
-                                Err(e) => log::debug!("{name}::{stream}: Client pipeline stopped: {e:?}"),
-                            }
-                            // media_rx is dropped here which stops this client's camera stream
-                        });
-                        AnyResult::Ok(())
-                    }.map(move |r| {
-                        if let Err(e) = r {
-                            log::debug!("Client setup failed: {e:?}");
-                        }
-                    }));
+                                }),
+                        );
+                    }
                 }
             }
+            AnyResult::Ok(())
+        };
+        tokio::select! {
+            v = clients => v,
+            v = hub.run(camera.clone(), stream, name.clone()) => v,
         }
-        AnyResult::Ok(())
     });
 
     // Now setup the factory
@@ -412,6 +283,201 @@ pub(super) async fn make_factory(
         }
     });
     Ok((factory, thread))
+}
+
+/// Sets up the pipeline of one RTSP client and feeds it from the shared hub
+async fn client_main(
+    camera: NeoInstance,
+    stream: StreamKind,
+    name: String,
+    hub: Arc<StreamHub>,
+    mut stream_config: StreamConfig,
+    element: Element,
+    reply: tokio::sync::oneshot::Sender<Element>,
+) -> AnyResult<()> {
+    clear_bin(&element)?;
+    let config = camera.config().await?.borrow().clone();
+
+    let Subscription { gop, learn, mut rx } = hub.subscribe();
+    for media in learn.iter().chain(gop.iter()) {
+        stream_config.update_from_media(media);
+    }
+    // Frames of the cached GOP are replayed straight away (video only, see below)
+    let replay = gop;
+    let mut frame_count = replay.len();
+    // Live frames received while still learning the stream type
+    let mut buffer = vec![];
+
+    if frame_count <= 10 && !(stream_config.vid_type.is_some() && stream_config.aud_type.is_some())
+    {
+        log::trace!("{name}::{stream}: Learning camera stream type");
+        let learn = async {
+            loop {
+                match rx.recv().await {
+                    Ok(media) => {
+                        stream_config.update_from_media(&media);
+                        buffer.push(media);
+                        if frame_count > 10
+                            || (stream_config.vid_type.is_some()
+                                && stream_config.aud_type.is_some())
+                        {
+                            break;
+                        }
+                        frame_count += 1;
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        };
+        if tokio::time::timeout(CLIENT_START_TIMEOUT, learn)
+            .await
+            .is_err()
+        {
+            log::warn!("{name}::{stream}: Camera sent no frames for a new client in time");
+            return Err(anyhow!("Timeout waiting for camera frames"));
+        }
+    }
+
+    log::trace!("{name}::{stream}: Building the pipeline");
+    // Build the right video pipeline
+    let vid_src = match stream_config.vid_type.as_ref() {
+        Some(VideoType::H264) => Some(build_h264(&element, &stream_config)?),
+        Some(VideoType::H265) => Some(build_h265(&element, &stream_config)?),
+        None => {
+            build_unknown(&element, &config.splash_pattern.to_string())?;
+            None
+        }
+    };
+
+    // Build the right audio pipeline
+    let aud_src = match stream_config.aud_type.as_ref() {
+        Some(AudioType::Aac) => Some(build_aac(&element, &stream_config)?),
+        Some(AudioType::Adpcm(block_size)) => {
+            Some(build_adpcm(&element, *block_size, &stream_config)?)
+        }
+        None => None,
+    };
+
+    for app in vid_src.iter().chain(aud_src.iter()) {
+        app.set_callbacks(
+            AppSrcCallbacks::builder()
+                .seek_data(move |_, _seek_pos| true)
+                .build(),
+        );
+    }
+
+    // Flag set by the RTSPMedia `unprepared` signal (see make_factory) once
+    // gstreamer tears this media down.
+    let torn_down = Arc::new(AtomicBool::new(false));
+    // SAFETY: the value is only ever read back as Arc<AtomicBool>
+    unsafe {
+        element.set_data(TEARDOWN_KEY, torn_down.clone());
+    }
+
+    log::trace!("{name}::{stream}: Sending pipeline to gstreamer");
+    // Send the pipeline back to the factory so it can start
+    if reply.send(element).is_err() {
+        return Err(anyhow!("{name}::{stream}: Client went away during setup"));
+    }
+
+    // Run blocking code on a seperate thread
+    // This is not an async thread
+    let rt = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let result = (|| -> AnyResult<&'static str> {
+            let mut aud_ts = 0u32;
+            let mut vid_ts = 0u32;
+            let mut flushing_since: Option<Instant> = None;
+
+            // Replay the cached GOP so the client gets a keyframe at once.
+            // These frames are already in the past, so they are stamped 1ms
+            // apart (decoded as a quick catch up) rather than at the frame
+            // rate, which would leave the client a whole GOP behind live.
+            // Their audio is skipped to keep audio and video in step.
+            log::trace!("{name}::{stream}: Replaying {} cached frames", replay.len());
+            for media in replay {
+                if let (Some(vid_src), BcMedia::Iframe(BcMediaIframe { data, .. }))
+                | (Some(vid_src), BcMedia::Pframe(BcMediaPframe { data, .. })) =
+                    (vid_src.as_ref(), media)
+                {
+                    send_to_appsrc(vid_src, data, Duration::from_micros(vid_ts as u64))?;
+                    vid_ts += 1000;
+                }
+            }
+
+            log::trace!("{name}::{stream}: Sending buffered frames");
+            for buffered in buffer.drain(..) {
+                send_to_sources(
+                    buffered,
+                    &vid_src,
+                    &aud_src,
+                    &mut vid_ts,
+                    &mut aud_ts,
+                    &stream_config,
+                )?;
+            }
+
+            log::trace!("{name}::{stream}: Sending new frames");
+            loop {
+                if torn_down.load(Ordering::Acquire) {
+                    return Ok("media torn down");
+                }
+                // Wake up at least once a second so that a torn down media is
+                // noticed even while the camera sends nothing (e.g. camera
+                // offline), instead of keeping this thread alive forever.
+                let data = match rt.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(1), rx.recv()).await
+                }) {
+                    Ok(Ok(data)) => data,
+                    Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
+                        log::debug!("{name}::{stream}: Client lagged, skipped {n} frames");
+                        continue;
+                    }
+                    Ok(Err(broadcast::error::RecvError::Closed)) => {
+                        return Ok("camera stream ended")
+                    }
+                    Err(_) => {
+                        for app in vid_src.iter().chain(aud_src.iter()) {
+                            check_live(app)?;
+                        }
+                        continue;
+                    }
+                };
+                let all_pushed = send_to_sources(
+                    data,
+                    &vid_src,
+                    &aud_src,
+                    &mut vid_ts,
+                    &mut aud_ts,
+                    &stream_config,
+                )?;
+                if all_pushed {
+                    if flushing_since.take().is_some() {
+                        log::debug!("{name}::{stream}: Source accepting frames again");
+                    }
+                } else {
+                    // Flushing happens briefly while the media is suspended
+                    // between DESCRIBE and PLAY. If it lasts, the media is dead
+                    // and we must stop.
+                    let since = *flushing_since.get_or_insert_with(|| {
+                        log::debug!("{name}::{stream}: Source is flushing, dropping frames");
+                        Instant::now()
+                    });
+                    if since.elapsed() > FLUSHING_TIMEOUT {
+                        return Err(anyhow!("App source flushing for over {FLUSHING_TIMEOUT:?}"));
+                    }
+                }
+            }
+        })();
+        match result {
+            Ok(reason) => log::debug!("{name}::{stream}: Client pipeline stopped: {reason}"),
+            Err(e) => log::debug!("{name}::{stream}: Client pipeline stopped: {e:?}"),
+        }
+        // rx is dropped here; the hub stops the camera stream once no
+        // client is left
+    });
+    Ok(())
 }
 
 fn send_to_sources(
