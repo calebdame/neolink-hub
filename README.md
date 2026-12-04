@@ -72,6 +72,23 @@ The container reads two environment variables:
 
 A Kubernetes example is in [kubernetes/manifest.yaml](kubernetes/manifest.yaml).
 
+#### Image contents
+
+The image is based on `debian:bookworm-slim` and contains only the GStreamer
+plugins neolink-hub uses (RTSP serving, H.264/H.265, AAC/ADPCM audio, the
+splash screen, `image` snapshots and `talk` audio files and microphones), with
+their libraries; see [docker/collect-runtime.sh](docker/collect-runtime.sh).
+The Docker build checks that every element neolink can create is present.
+`gst-inspect-1.0`, `gst-launch-1.0` and `ping` are included. If you need more
+GStreamer plugins or tools, extend the image; the package database is intact,
+so `apt-get` works as usual:
+
+```dockerfile
+FROM ghcr.io/calebdame/neolink-hub:latest
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gstreamer1.0-plugins-bad dnsutils && rm -rf /var/lib/apt/lists/*
+```
+
 ### Building from source
 
 neolink-hub is a Rust program that links against GStreamer. On Debian or
