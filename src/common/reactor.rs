@@ -142,6 +142,9 @@ impl NeoReactor {
                                 sleep(Duration::from_secs(5)).await;
                             } else {
                                 log::debug!("Push notifier reported normal shutdown. Restarting");
+                                // Without a pause this restarts in a tight loop
+                                // if the notifier keeps returning at once.
+                                sleep(Duration::from_secs(5)).await;
                             }
                         }
                     } => v,
