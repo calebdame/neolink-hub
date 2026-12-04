@@ -62,10 +62,13 @@ docker run --network host \
 
 #### Environment variables
 
-There are currently 2 environmental variables available as part of the container:
+The container reads two environment variables:
 
-- `NEO_LINK_MODE`: defaults to `"rtsp"` if not set, other options are "mqtt" or "mqtt-rtsp".
-- `NEO_LINK_PORT`: defaults to `8554`, set this to your required port value.
+- `NEO_LINK_MODE`: the command to run, `rtsp` (default), `mqtt` or
+  `mqtt-rtsp`.
+- `NEO_LINK_PORT`: the RTSP port. When set it overrides `bind_port` from the
+  config file (also outside the container); when unset, `bind_port` is used
+  (default 8554).
 
 A Kubernetes example is in [kubernetes/manifest.yaml](kubernetes/manifest.yaml).
 

@@ -56,6 +56,65 @@ pub(crate) struct Config {
     pub(crate) stream_hub: StreamHubConfig,
 }
 
+impl Config {
+    /// Parse the text of a config file. Common mistakes get a clearer
+    /// message in front of the parser's own error.
+    pub(crate) fn from_toml(text: &str) -> anyhow::Result<Config> {
+        toml::from_str::<Config>(text).map_err(|e| {
+            let hint = toml::from_str::<toml::Table>(text)
+                .ok()
+                .and_then(|table| config_hint(&table));
+            match hint {
+                Some(hint) => anyhow::Error::new(e).context(hint),
+                None => anyhow::Error::new(e),
+            }
+        })
+    }
+
+    /// Apply settings given in the environment, which take precedence over
+    /// the file: `NEO_LINK_PORT` sets `bind_port`.
+    pub(crate) fn apply_env(&mut self) -> anyhow::Result<()> {
+        if let Some(port) = port_override(std::env::var("NEO_LINK_PORT").ok().as_deref())? {
+            self.bind_port = port;
+        }
+        Ok(())
+    }
+}
+
+/// Explain config mistakes that produce confusing parser errors
+fn config_hint(table: &toml::Table) -> Option<String> {
+    match table.get("bind") {
+        Some(toml::Value::Table(_)) => {
+            return Some(
+                "`bind` must be a top-level string, not a [bind] table: write \
+                 `bind = \"0.0.0.0\"` and `bind_port = 8554` at the top of the file, \
+                 before the first [[cameras]]"
+                    .to_string(),
+            )
+        }
+        Some(v) if !v.is_str() => {
+            return Some("`bind` must be a string, e.g. `bind = \"0.0.0.0\"`".to_string())
+        }
+        _ => {}
+    }
+    match table.get("bind_port") {
+        Some(v) if !v.is_integer() => {
+            Some("`bind_port` must be a number, e.g. `bind_port = 8554`".to_string())
+        }
+        _ => None,
+    }
+}
+
+/// The port given in `NEO_LINK_PORT`, if any
+fn port_override(value: Option<&str>) -> anyhow::Result<Option<u16>> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => v.parse().map(Some).map_err(|_| {
+            anyhow::anyhow!("NEO_LINK_PORT must be a port number (1-65535), got {v:?}")
+        }),
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, Validate, PartialEq, Eq)]
 #[validate(schema(function = "validate_mqtt_server", skip_on_field_errors = true))]
 pub(crate) struct MqttServerConfig {
@@ -696,6 +755,44 @@ idle_stop = 0.5
         assert_eq!(resolved.gop_max_frames, 300);
         assert_eq!(resolved.gop_max_bytes, 16 * 1024 * 1024);
         assert_eq!(resolved.idle_stop, 0.5);
+    }
+
+    #[test]
+    fn bind_table_gets_a_clear_error() {
+        // Upstream issue #410
+        let toml = format!("[bind]\naddress = \"0.0.0.0\"\nport = 8554\n{CAMERA}");
+        let err = format!("{:#}", Config::from_toml(&toml).unwrap_err());
+        assert!(err.contains("`bind` must be a top-level string"), "{err}");
+        assert!(err.contains("bind_port"), "{err}");
+    }
+
+    #[test]
+    fn bind_port_as_string_gets_a_clear_error() {
+        let toml = format!("bind_port = \"8554\"\n{CAMERA}");
+        let err = format!("{:#}", Config::from_toml(&toml).unwrap_err());
+        assert!(err.contains("`bind_port` must be a number"), "{err}");
+    }
+
+    #[test]
+    fn other_errors_are_unchanged() {
+        let err = format!(
+            "{:#}",
+            Config::from_toml("bind = \"0.0.0.0\"\n").unwrap_err()
+        );
+        assert!(err.contains("cameras"), "{err}");
+        assert!(!err.contains("must be"), "{err}");
+        let config = Config::from_toml(&format!("bind = \"0.0.0.0\"\nbind_port = 8600\n{CAMERA}"));
+        assert_eq!(config.unwrap().bind_port, 8600);
+    }
+
+    #[test]
+    fn neo_link_port_overrides_bind_port() {
+        assert_eq!(port_override(None).unwrap(), None);
+        assert_eq!(port_override(Some("")).unwrap(), None);
+        assert_eq!(port_override(Some("8600")).unwrap(), Some(8600));
+        assert_eq!(port_override(Some(" 8600 ")).unwrap(), Some(8600));
+        assert!(port_override(Some("http")).is_err());
+        assert!(port_override(Some("70000")).is_err());
     }
 
     #[test]

@@ -55,6 +55,12 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Config: `NEO_LINK_PORT` now sets the RTSP port (overriding `bind_port`); it
+  was documented for the container but ignored (upstream issues #352, #305).
+  The image no longer sets a default for it. A `[bind]` table or a quoted
+  `bind_port` now gets an error that says what to write instead of
+  "invalid type: map, expected a string" (upstream issue #410).
+  ([#15](https://github.com/calebdame/neolink-hub/pull/15))
 - CPU busy loops: the MQTT last-will task no longer spins forever after a
   camera reconnect (CPU grew by about a core per reconnect; upstream issues
   #320, #390; from upstream PR

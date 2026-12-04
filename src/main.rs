@@ -74,11 +74,12 @@ async fn main() -> Result<()> {
     let opt = Opt::parse();
 
     let conf_path = opt.config.context("Must supply --config file")?;
-    let config: Config = toml::from_str(
+    let mut config = Config::from_toml(
         &fs::read_to_string(&conf_path)
             .with_context(|| format!("Failed to read {:?}", conf_path))?,
     )
     .with_context(|| format!("Failed to parse the {:?} config file", conf_path))?;
+    config.apply_env()?;
 
     config
         .validate()
