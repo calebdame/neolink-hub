@@ -430,8 +430,8 @@ async fn client_main(
     let rt = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
         let result = (|| -> AnyResult<&'static str> {
-            let mut aud_ts = 0u32;
-            let mut vid_ts = 0u32;
+            let mut aud_ts = 0u64;
+            let mut vid = VideoClock::default();
             let mut flushing_since: Option<Instant> = None;
 
             // Replay the cached GOP so the client gets a keyframe at once.
@@ -441,12 +441,21 @@ async fn client_main(
             // Their audio is skipped to keep audio and video in step.
             log::trace!("{name}::{stream}: Replaying {} cached frames", replay.len());
             for media in replay {
-                if let (Some(vid_src), BcMedia::Iframe(BcMediaIframe { data, .. }))
-                | (Some(vid_src), BcMedia::Pframe(BcMediaPframe { data, .. })) =
-                    (vid_src.as_ref(), media)
+                if let (
+                    Some(vid_src),
+                    BcMedia::Iframe(BcMediaIframe {
+                        data, microseconds, ..
+                    }),
+                )
+                | (
+                    Some(vid_src),
+                    BcMedia::Pframe(BcMediaPframe {
+                        data, microseconds, ..
+                    }),
+                ) = (vid_src.as_ref(), media)
                 {
-                    send_to_appsrc(vid_src, data, Duration::from_micros(vid_ts as u64))?;
-                    vid_ts += 1000;
+                    let ts = vid.replay(microseconds);
+                    send_to_appsrc(vid_src, data, Duration::from_micros(ts))?;
                 }
             }
 
@@ -456,7 +465,7 @@ async fn client_main(
                     buffered,
                     &vid_src,
                     &aud_src,
-                    &mut vid_ts,
+                    &mut vid,
                     &mut aud_ts,
                     &stream_config,
                 )?;
@@ -492,7 +501,7 @@ async fn client_main(
                     data,
                     &vid_src,
                     &aud_src,
-                    &mut vid_ts,
+                    &mut vid,
                     &mut aud_ts,
                     &stream_config,
                 )?;
@@ -528,8 +537,8 @@ fn send_to_sources(
     data: BcMedia,
     vid_src: &Option<AppSrc>,
     aud_src: &Option<AppSrc>,
-    vid_ts: &mut u32,
-    aud_ts: &mut u32,
+    vid: &mut VideoClock,
+    aud_ts: &mut u64,
     stream_config: &StreamConfig,
 ) -> AnyResult<bool> {
     let mut all_pushed = true;
@@ -538,35 +547,93 @@ fn send_to_sources(
         BcMedia::Aac(aac) => {
             let duration = aac.duration().expect("Could not calculate AAC duration");
             if let Some(aud_src) = aud_src.as_ref() {
-                log::debug!("Sending AAC: {:?}", Duration::from_micros(*aud_ts as u64));
-                all_pushed &=
-                    send_to_appsrc(aud_src, aac.data, Duration::from_micros(*aud_ts as u64))?;
+                log::debug!("Sending AAC: {:?}", Duration::from_micros(*aud_ts));
+                all_pushed &= send_to_appsrc(aud_src, aac.data, Duration::from_micros(*aud_ts))?;
             }
-            *aud_ts += duration;
+            *aud_ts += duration as u64;
         }
         BcMedia::Adpcm(adpcm) => {
             let duration = adpcm
                 .duration()
                 .expect("Could not calculate ADPCM duration");
             if let Some(aud_src) = aud_src.as_ref() {
-                log::trace!("Sending ADPCM: {:?}", Duration::from_micros(*aud_ts as u64));
-                all_pushed &=
-                    send_to_appsrc(aud_src, adpcm.data, Duration::from_micros(*aud_ts as u64))?;
+                log::trace!("Sending ADPCM: {:?}", Duration::from_micros(*aud_ts));
+                all_pushed &= send_to_appsrc(aud_src, adpcm.data, Duration::from_micros(*aud_ts))?;
             }
-            *aud_ts += duration;
+            *aud_ts += duration as u64;
         }
-        BcMedia::Iframe(BcMediaIframe { data, .. })
-        | BcMedia::Pframe(BcMediaPframe { data, .. }) => {
+        BcMedia::Iframe(BcMediaIframe {
+            data, microseconds, ..
+        })
+        | BcMedia::Pframe(BcMediaPframe {
+            data, microseconds, ..
+        }) => {
+            let ts = vid.live(microseconds, stream_config.fps);
             if let Some(vid_src) = vid_src.as_ref() {
-                log::trace!("Sending VID: {:?}", Duration::from_micros(*vid_ts as u64));
-                all_pushed &= send_to_appsrc(vid_src, data, Duration::from_micros(*vid_ts as u64))?;
+                log::trace!("Sending VID: {:?}", Duration::from_micros(ts));
+                all_pushed &= send_to_appsrc(vid_src, data, Duration::from_micros(ts))?;
             }
-            const MICROSECONDS: u32 = 1000000;
-            *vid_ts += MICROSECONDS / stream_config.fps.max(1);
         }
         _ => {}
     }
     Ok(all_pushed)
+}
+
+/// Camera timestamp steps between video frames larger than this, or
+/// backwards, are treated as a discontinuity
+const MAX_FRAME_GAP_US: u64 = 1_000_000;
+/// Spacing of the replayed GOP frames (see client_main)
+const REPLAY_STEP_US: u64 = 1_000;
+
+/// The time from the previous video frame to this one, in microseconds.
+///
+/// Follows the camera's own frame clock, which tracks the actual frame rate
+/// when the camera lowers it (e.g. in low light). A discontinuity advances
+/// by one frame at the configured fps. The first frame is at zero.
+fn video_step(last_cam_us: Option<u32>, cam_us: u32, fps: u32) -> u64 {
+    let Some(last_cam_us) = last_cam_us else {
+        return 0;
+    };
+    let cam_delta = cam_us.wrapping_sub(last_cam_us) as u64;
+    if cam_delta <= MAX_FRAME_GAP_US {
+        cam_delta
+    } else {
+        const MICROSECONDS: u64 = 1_000_000;
+        MICROSECONDS / fps.max(1) as u64
+    }
+}
+
+/// Presentation timestamps of the video sent to one client, in microseconds.
+///
+/// Kept in a u64: a u32 of microseconds wraps after 71.6 minutes, which made
+/// clients such as Frigate stall or decoders crash every ~72 minutes.
+#[derive(Default, Debug)]
+struct VideoClock {
+    /// Timestamp of the last frame sent
+    ts: u64,
+    /// Camera clock of the last frame sent
+    last_cam_us: Option<u32>,
+}
+
+impl VideoClock {
+    /// Timestamp for a replayed (cached) frame: replayed frames are already
+    /// in the past, so they are spaced 1 ms apart to catch up quickly. The
+    /// camera clock is still tracked so the first live frame after the
+    /// replay is one real frame interval later.
+    fn replay(&mut self, cam_us: u32) -> u64 {
+        if self.last_cam_us.is_some() {
+            self.ts += REPLAY_STEP_US;
+        }
+        self.last_cam_us = Some(cam_us);
+        self.ts
+    }
+
+    /// Timestamp for a live frame, following the camera's frame clock
+    fn live(&mut self, cam_us: u32, fps: u32) -> u64 {
+        self.ts += video_step(self.last_cam_us, cam_us, fps);
+        self.last_cam_us = Some(cam_us);
+        self.ts
+    }
 }
 
 fn send_to_appsrc(appsrc: &AppSrc, data: Vec<u8>, mut ts: Duration) -> AnyResult<bool> {
@@ -1145,4 +1212,76 @@ fn appsrc_max_bytes(buffer_size: u32) -> u64 {
 fn buffer_size(bitrate: u32) -> u32 {
     // 0.1 seconds (according to bitrate) or 4kb what ever is larger
     std::cmp::max(bitrate * 2 / 8u32, 4u32 * 1024u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_video_frame_is_at_zero() {
+        assert_eq!(video_step(None, 123_456, 15), 0);
+    }
+
+    #[test]
+    fn video_follows_camera_frame_interval() {
+        assert_eq!(video_step(Some(1_000_000), 1_140_000, 15), 140_000);
+    }
+
+    #[test]
+    fn video_continues_across_camera_clock_wrap() {
+        assert_eq!(video_step(Some(u32::MAX - 49_999), 50_000, 15), 100_000);
+    }
+
+    #[test]
+    fn video_backwards_camera_jump_advances_one_frame() {
+        assert_eq!(video_step(Some(5_000_000), 1_000_000, 10), 100_000);
+    }
+
+    #[test]
+    fn video_large_camera_gap_advances_one_frame() {
+        assert_eq!(video_step(Some(0), 5_000_000, 10), 100_000);
+    }
+
+    #[test]
+    fn video_step_guards_against_zero_fps() {
+        assert_eq!(video_step(Some(0), 5_000_000, 0), 1_000_000);
+    }
+
+    #[test]
+    fn video_clock_stays_monotonic_past_u32_microseconds() {
+        // 15 fps for 80 minutes: past the 71.6 minute u32 wrap of the old
+        // counters, and across a wrap of the camera's own u32 clock
+        let mut clock = VideoClock::default();
+        let mut cam_us = u32::MAX - 10_000_000;
+        let mut last = clock.live(cam_us, 15);
+        for _ in 0..(80 * 60 * 15) {
+            cam_us = cam_us.wrapping_add(66_667);
+            let ts = clock.live(cam_us, 15);
+            assert!(ts > last, "timestamp went from {last} to {ts}");
+            last = ts;
+        }
+        assert!(last > u32::MAX as u64);
+        assert_eq!(last, 80 * 60 * 15 * 66_667);
+    }
+
+    #[test]
+    fn replayed_gop_is_spaced_1ms_then_live_continues_at_frame_interval() {
+        let mut clock = VideoClock::default();
+        let replayed: Vec<u64> = [1_000_000u32, 1_066_667, 1_133_334]
+            .iter()
+            .map(|&cam_us| clock.replay(cam_us))
+            .collect();
+        assert_eq!(replayed, [0, 1_000, 2_000]);
+        // The first live frame is one camera frame interval after the last
+        // replayed frame, not a jump by the whole GOP duration
+        assert_eq!(clock.live(1_200_001, 15), 2_000 + 66_667);
+    }
+
+    #[test]
+    fn live_without_replay_starts_at_zero() {
+        let mut clock = VideoClock::default();
+        assert_eq!(clock.live(42, 15), 0);
+        assert_eq!(clock.live(42 + 100_000, 15), 100_000);
+    }
 }
