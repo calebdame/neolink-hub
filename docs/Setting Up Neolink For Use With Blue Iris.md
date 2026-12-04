@@ -41,7 +41,7 @@ _It's recommended that you set a password for each of your cameras. If you want 
 
 ## Step Two: Setting Up Neolink
 ### 1. Installation
-Refer to [Neolink's README](https://github.com/thirtythreeforty/neolink/blob/master/README.md) for instructions on installing.
+Refer to the [neolink-hub README](../README.md#installation) for instructions on installing.
 ### 2. Create your config file.
 The config file tells Neolink how to connect to your camera and serve the video streams.
 1. Create a simple text file (i.g. `config.toml`) in the same directory you have unpacked Neolink with the following format:
@@ -70,7 +70,7 @@ The config file tells Neolink how to connect to your camera and serve the video 
 
 7. For multiple cameras, copy and paste the entire `[[cameras]]` block below the first. Each camera entry must begin with `[[cameras]]`.
 
-Note: For **E1 Cameras**, refer to [the readme](https://github.com/thirtythreeforty/neolink/#configuration) for instructions on adding the `format =` line. This configuration will be done automatically in the future.
+Note: For **E1 Cameras**, refer to [the Linux setup guide](unix_setup.md#setting-up-the-configuration-file) for instructions on adding the `format =` line.
 
 ### 3. Start Neolink
 1. Open a command prompt in the directory that contains Neolink and your config file.

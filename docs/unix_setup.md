@@ -68,23 +68,24 @@ Here are some examples for commands of package managers
   makepkg -si
   ```
 
-## Downloading neolink
+## Getting neolink
 
-You now need to get a copy of neolink. You can get that from this
-github [under the CI assets](https://github.com/thirtythreeforty/neolink/actions?query=branch%3Amaster+workflow%3ACI).
-
-Currently amd64 and armv7 are officially released.
-
-If you are installing on a raspberry pi, you will need the armv7 build.
-
-You will get a zip file called `release-ubuntu-18.04.zip`, unzip it with
+neolink-hub does not publish prebuilt binaries. Either run the container image
+`ghcr.io/calebdame/neolink-hub:latest` (see the Installation section of the
+[README](../README.md)), or build the binary from source:
 
 ```bash
-unzip "release-ubuntu-18.04.zip"
+sudo apt install build-essential pkg-config protobuf-compiler libssl-dev \
+  libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  libgstrtspserver-1.0-dev
+git clone https://github.com/calebdame/neolink-hub.git
+cd neolink-hub
+cargo build --release
 ```
 
-This will extract two files called `neolink` and `neolink.d`. These are
-the binaries we will be using.
+This produces the `neolink` binary in `target/release/`, which is the binary
+used in the rest of this guide. Rust itself can be installed from
+[rustup.rs](https://rustup.rs).
 
 ## Setting up the Configuration File
 
@@ -94,7 +95,7 @@ source code called `sample_config.toml`.
 You can download it with
 
 ```bash
-curl -LJO 'https://github.com/thirtythreeforty/neolink/raw/master/sample_config.toml'
+curl -LJO 'https://github.com/calebdame/neolink-hub/raw/master/sample_config.toml'
 ```
 
 Open up the file in your favourite text editor.
@@ -155,7 +156,7 @@ Run neolink with:
 You should see messages such as:
 
 ```
-[DATE TIME INFO  neolink] Neolink 0.3.0 (unknown commit) release
+[DATE TIME INFO  neolink] Neolink 0.6.3-rc.3 (unknown commit) release
 [DATE TIME INFO  neolink] camera: Connecting to camera at xxx.xxx.xxx.xxx:9000
 [DATE TIME INFO  neolink] camera: Connecting to camera at xxx.xxx.xxx.xxx:9000
 [DATE TIME INFO  neolink] camera: Connected to camera, starting video stream mainStream
@@ -280,7 +281,9 @@ If the mainStream fails but the subStream succeeds you may need to add
 
 - Something else
 
-  If you still have problems open an issue on github and attach the
+  If you still have problems open an issue in the
+  [neolink-hub issue tracker](https://github.com/calebdame/neolink-hub/issues)
+  and attach the
   neolink log. You can save the log to file with the following command:
 
   ```bash
