@@ -352,8 +352,9 @@ async fn client_main(
     // Live frames received while still learning the stream type
     let mut buffer = vec![];
 
-    if frame_count <= 10 && !(stream_config.vid_type.is_some() && stream_config.aud_type.is_some())
-    {
+    // With audio off there is no need to wait for an audio frame
+    let audio_known = |c: &StreamConfig| !config.audio || c.aud_type.is_some();
+    if frame_count <= 10 && !(stream_config.vid_type.is_some() && audio_known(&stream_config)) {
         log::trace!("{name}::{stream}: Learning camera stream type");
         let learn = async {
             loop {
@@ -362,8 +363,7 @@ async fn client_main(
                         stream_config.update_from_media(&media);
                         buffer.push(media);
                         if frame_count > 10
-                            || (stream_config.vid_type.is_some()
-                                && stream_config.aud_type.is_some())
+                            || (stream_config.vid_type.is_some() && audio_known(&stream_config))
                         {
                             break;
                         }
@@ -394,8 +394,9 @@ async fn client_main(
         }
     };
 
-    // Build the right audio pipeline
-    let aud_src = match stream_config.aud_type.as_ref() {
+    // Build the right audio pipeline (none if audio is off for this camera)
+    let aud_type = stream_config.aud_type.as_ref().filter(|_| config.audio);
+    let aud_src = match aud_type {
         Some(AudioType::Aac) => Some(build_aac(&element, &stream_config)?),
         Some(AudioType::Adpcm(block_size)) => {
             Some(build_adpcm(&element, *block_size, &stream_config)?)
