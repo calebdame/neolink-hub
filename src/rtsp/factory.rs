@@ -1,9 +1,17 @@
 use gstreamer::ClockTime;
-use std::time::Duration;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
 use anyhow::{anyhow, Context, Result};
+use futures::FutureExt;
 use gstreamer::{prelude::*, Bin, Caps, Element, ElementFactory, FlowError, GhostPad};
-use gstreamer_app::{AppSrc, AppSrcCallbacks, AppStreamType};
+use gstreamer_app::{AppLeakyType, AppSrc, AppSrcCallbacks, AppStreamType};
+use gstreamer_rtsp_server::prelude::{RTSPMediaExt, RTSPMediaFactoryExt};
 use neolink_core::{
     bc_protocol::StreamKind,
     bcmedia::model::{
@@ -13,6 +21,17 @@ use neolink_core::{
 use tokio::{sync::mpsc::channel as mpsc, task::JoinHandle};
 
 use crate::{common::NeoInstance, rtsp::gst::NeoMediaFactory, AnyResult};
+
+/// Key of the per-client teardown flag that is attached to the media bin
+/// so that the `unprepared` signal of the RTSPMedia can stop the feeder.
+const TEARDOWN_KEY: &str = "neolink-teardown";
+/// How long the camera may take to deliver the first frames for a new client
+/// before we give up on that client (it will get an error and can retry).
+const CLIENT_START_TIMEOUT: Duration = Duration::from_secs(20);
+/// If the appsrc keeps rejecting buffers as flushing for this long the media
+/// is considered dead (e.g. torn down but never finalised) and the feeder
+/// stops, releasing the camera stream.
+const FLUSHING_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub enum AudioType {
@@ -178,17 +197,28 @@ pub(super) async fn make_factory(
                         let mut buffer = vec![];
                         let mut frame_count = 0usize;
 
-                        let mut stream_config = StreamConfig::new(&camera, stream).await?;
-                        while let Some(media) = media_rx.recv().await {
-                            stream_config.update_from_media(&media);
-                            buffer.push(media);
-                            if frame_count > 10
-                                || (stream_config.vid_type.is_some()
-                                    && stream_config.aud_type.is_some())
-                            {
-                                break;
+                        let mut stream_config = tokio::time::timeout(
+                            CLIENT_START_TIMEOUT,
+                            StreamConfig::new(&camera, stream),
+                        )
+                        .await
+                        .with_context(|| format!("{name}::{stream}: Timeout getting stream info"))??;
+                        let learn = async {
+                            while let Some(media) = media_rx.recv().await {
+                                stream_config.update_from_media(&media);
+                                buffer.push(media);
+                                if frame_count > 10
+                                    || (stream_config.vid_type.is_some()
+                                        && stream_config.aud_type.is_some())
+                                {
+                                    break;
+                                }
+                                frame_count += 1;
                             }
-                            frame_count += 1;
+                        };
+                        if tokio::time::timeout(CLIENT_START_TIMEOUT, learn).await.is_err() {
+                            log::warn!("{name}::{stream}: Camera sent no frames for a new client in time");
+                            return Err(anyhow!("Timeout waiting for camera frames"));
                         }
 
                         log::trace!("{name}::{stream}: Building the pipeline");
@@ -236,48 +266,104 @@ pub(super) async fn make_factory(
                             );
                         }
 
+                        // Flag set by the RTSPMedia `unprepared` signal (see
+                        // make_factory) once gstreamer tears this media down.
+                        let torn_down = Arc::new(AtomicBool::new(false));
+                        // SAFETY: the value is only ever read back as Arc<AtomicBool>
+                        unsafe {
+                            element.set_data(TEARDOWN_KEY, torn_down.clone());
+                        }
+
                         log::trace!("{name}::{stream}: Sending pipeline to gstreamer");
                         // Send the pipeline back to the factory so it can start
-                        let _ = reply.send(element);
+                        if reply.send(element).is_err() {
+                            return Err(anyhow!("{name}::{stream}: Client went away during setup"));
+                        }
 
                         // Run blocking code on a seperate thread
                         // This is not an async thread
+                        let rt = tokio::runtime::Handle::current();
                         std::thread::spawn(move || {
-                            let mut aud_ts = 0u32;
-                            let mut vid_ts = 0u32;
+                            let result = (|| -> AnyResult<&'static str> {
+                                let mut aud_ts = 0u32;
+                                let mut vid_ts = 0u32;
+                                let mut flushing_since: Option<Instant> = None;
 
-                            log::trace!("{name}::{stream}: Sending buffered frames");
-                            for buffered in buffer.drain(..) {
-                                send_to_sources(
-                                    buffered,
-                                    &vid_src,
-                                    &aud_src,
-                                    &mut vid_ts,
-                                    &mut aud_ts,
-                                    &stream_config,
-                                )?;
-                            }
-
-                            log::trace!("{name}::{stream}: Sending new frames");
-                            while let Some(data) = media_rx.blocking_recv() {
-                                let r = send_to_sources(
-                                    data,
-                                    &vid_src,
-                                    &aud_src,
-                                    &mut vid_ts,
-                                    &mut aud_ts,
-                                    &stream_config,
-                                );
-                                if let Err(r) = &r {
-                                    log::info!("Failed to send to source: {r:?}");
+                                log::trace!("{name}::{stream}: Sending buffered frames");
+                                for buffered in buffer.drain(..) {
+                                    send_to_sources(
+                                        buffered,
+                                        &vid_src,
+                                        &aud_src,
+                                        &mut vid_ts,
+                                        &mut aud_ts,
+                                        &stream_config,
+                                    )?;
                                 }
-                                r?;
+
+                                log::trace!("{name}::{stream}: Sending new frames");
+                                loop {
+                                    if torn_down.load(Ordering::Acquire) {
+                                        return Ok("media torn down");
+                                    }
+                                    // Wake up at least once a second so that a torn down
+                                    // media is noticed even while the camera sends nothing
+                                    // (e.g. camera offline), instead of keeping the camera
+                                    // stream and this thread alive forever.
+                                    let data = match rt.block_on(async {
+                                        tokio::time::timeout(
+                                            Duration::from_secs(1),
+                                            media_rx.recv(),
+                                        )
+                                        .await
+                                    }) {
+                                        Ok(Some(data)) => data,
+                                        Ok(None) => return Ok("camera stream ended"),
+                                        Err(_) => {
+                                            for app in vid_src.iter().chain(aud_src.iter()) {
+                                                check_live(app)?;
+                                            }
+                                            continue;
+                                        }
+                                    };
+                                    let all_pushed = send_to_sources(
+                                        data,
+                                        &vid_src,
+                                        &aud_src,
+                                        &mut vid_ts,
+                                        &mut aud_ts,
+                                        &stream_config,
+                                    )?;
+                                    if all_pushed {
+                                        if flushing_since.take().is_some() {
+                                            log::debug!("{name}::{stream}: Source accepting frames again");
+                                        }
+                                    } else {
+                                        // Flushing happens briefly while the media is
+                                        // suspended between DESCRIBE and PLAY. If it lasts,
+                                        // the media is dead and we must stop.
+                                        let since = *flushing_since.get_or_insert_with(|| {
+                                            log::debug!("{name}::{stream}: Source is flushing, dropping frames");
+                                            Instant::now()
+                                        });
+                                        if since.elapsed() > FLUSHING_TIMEOUT {
+                                            return Err(anyhow!("App source flushing for over {FLUSHING_TIMEOUT:?}"));
+                                        }
+                                    }
+                                }
+                            })();
+                            match result {
+                                Ok(reason) => log::debug!("{name}::{stream}: Client pipeline stopped: {reason}"),
+                                Err(e) => log::debug!("{name}::{stream}: Client pipeline stopped: {e:?}"),
                             }
-                            log::trace!("All media recieved");
-                            AnyResult::Ok(())
+                            // media_rx is dropped here which stops this client's camera stream
                         });
                         AnyResult::Ok(())
-                    });
+                    }.map(move |r| {
+                        if let Err(e) = r {
+                            log::debug!("Client setup failed: {e:?}");
+                        }
+                    }));
                 }
             }
         }
@@ -286,13 +372,45 @@ pub(super) async fn make_factory(
 
     // Now setup the factory
     let factory = NeoMediaFactory::new_with_callback(move |element| {
-        let (reply, new_element) = tokio::sync::oneshot::channel();
+        let (reply, mut new_element) = tokio::sync::oneshot::channel();
         client_tx.blocking_send(ClientMsg::NewClient { element, reply })?;
 
-        let element = new_element.blocking_recv()?;
-        Ok(Some(element))
+        // This runs on the RTSP server's main loop thread, so never wait forever
+        // here (e.g. when the camera is offline) or every client would hang.
+        let deadline = Instant::now() + CLIENT_START_TIMEOUT + Duration::from_secs(5);
+        loop {
+            match new_element.try_recv() {
+                Ok(element) => return Ok(Some(element)),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    return Err(anyhow!("Pipeline setup failed"))
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    if Instant::now() > deadline {
+                        return Err(anyhow!("Timeout waiting for pipeline setup"));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
     })
     .await?;
+
+    // When gstreamer unprepares (tears down) a media, flag its feeder thread so
+    // that it stops and releases the camera stream.
+    factory.connect_media_configure(|_, media| {
+        let element = media.element();
+        // SAFETY: TEARDOWN_KEY is only ever set to an Arc<AtomicBool>
+        let flag = unsafe {
+            element
+                .data::<Arc<AtomicBool>>(TEARDOWN_KEY)
+                .map(|p| p.as_ref().clone())
+        };
+        if let Some(flag) = flag {
+            media.connect_unprepared(move |_| {
+                flag.store(true, Ordering::Release);
+            });
+        }
+    });
     Ok((factory, thread))
 }
 
@@ -303,14 +421,16 @@ fn send_to_sources(
     vid_ts: &mut u32,
     aud_ts: &mut u32,
     stream_config: &StreamConfig,
-) -> AnyResult<()> {
+) -> AnyResult<bool> {
+    let mut all_pushed = true;
     // Update TS
     match data {
         BcMedia::Aac(aac) => {
             let duration = aac.duration().expect("Could not calculate AAC duration");
             if let Some(aud_src) = aud_src.as_ref() {
                 log::debug!("Sending AAC: {:?}", Duration::from_micros(*aud_ts as u64));
-                send_to_appsrc(aud_src, aac.data, Duration::from_micros(*aud_ts as u64))?;
+                all_pushed &=
+                    send_to_appsrc(aud_src, aac.data, Duration::from_micros(*aud_ts as u64))?;
             }
             *aud_ts += duration;
         }
@@ -320,7 +440,8 @@ fn send_to_sources(
                 .expect("Could not calculate ADPCM duration");
             if let Some(aud_src) = aud_src.as_ref() {
                 log::trace!("Sending ADPCM: {:?}", Duration::from_micros(*aud_ts as u64));
-                send_to_appsrc(aud_src, adpcm.data, Duration::from_micros(*aud_ts as u64))?;
+                all_pushed &=
+                    send_to_appsrc(aud_src, adpcm.data, Duration::from_micros(*aud_ts as u64))?;
             }
             *aud_ts += duration;
         }
@@ -328,17 +449,17 @@ fn send_to_sources(
         | BcMedia::Pframe(BcMediaPframe { data, .. }) => {
             if let Some(vid_src) = vid_src.as_ref() {
                 log::trace!("Sending VID: {:?}", Duration::from_micros(*vid_ts as u64));
-                send_to_appsrc(vid_src, data, Duration::from_micros(*vid_ts as u64))?;
+                all_pushed &= send_to_appsrc(vid_src, data, Duration::from_micros(*vid_ts as u64))?;
             }
             const MICROSECONDS: u32 = 1000000;
-            *vid_ts += MICROSECONDS / stream_config.fps;
+            *vid_ts += MICROSECONDS / stream_config.fps.max(1);
         }
         _ => {}
     }
-    Ok(())
+    Ok(all_pushed)
 }
 
-fn send_to_appsrc(appsrc: &AppSrc, data: Vec<u8>, mut ts: Duration) -> AnyResult<()> {
+fn send_to_appsrc(appsrc: &AppSrc, data: Vec<u8>, mut ts: Duration) -> AnyResult<bool> {
     check_live(appsrc)?; // Stop if appsrc is dropped
 
     // In live mode we follow the advice in
@@ -354,11 +475,11 @@ fn send_to_appsrc(appsrc: &AppSrc, data: Vec<u8>, mut ts: Duration) -> AnyResult
                 ts = Duration::from_micros(time.useconds());
             } else {
                 // Not playing
-                return Ok(());
+                return Ok(true);
             }
         } else {
             // Clock not up yet
-            return Ok(());
+            return Ok(true);
         }
     }
     // Wrap the frame data in a new buffer. A per-size GstBufferPool was used
@@ -377,38 +498,15 @@ fn send_to_appsrc(appsrc: &AppSrc, data: Vec<u8>, mut ts: Duration) -> AnyResult
         gst_buf
     };
 
-    // Push buffer into the appsrc
+    // Push buffer into the appsrc. The appsrc is leaky (drops its oldest
+    // buffers when full), so a slow or stalled client cannot make it grow.
     match appsrc.push_buffer(buf) {
-        Ok(_) => {
-            // log::info!(
-            //     "Send {}{} on {}",
-            //     data.data.len(),
-            //     if data.keyframe { " (keyframe)" } else { "" },
-            //     appsrc.name()
-            // );
-            Ok(())
-        }
-        Err(FlowError::Flushing) => {
-            // Buffer is full just skip
-            log::info!(
-                "Buffer full on {} pausing stream until client consumes frames",
-                appsrc.name()
-            );
-            Ok(())
-        }
+        Ok(_) => Ok(true),
+        // Media is suspended or being torn down; the caller decides when that
+        // has lasted too long.
+        Err(FlowError::Flushing) => Ok(false),
         Err(e) => Err(anyhow!("Error in streaming: {e:?}")),
-    }?;
-    // Check if we need to pause
-    if appsrc.current_level_bytes() >= appsrc.max_bytes() * 2 / 3
-        && matches!(appsrc.current_state(), gstreamer::State::Paused)
-    {
-        appsrc.set_state(gstreamer::State::Playing).unwrap();
-    } else if appsrc.current_level_bytes() <= appsrc.max_bytes() / 3
-        && matches!(appsrc.current_state(), gstreamer::State::Playing)
-    {
-        appsrc.set_state(gstreamer::State::Paused).unwrap();
     }
-    Ok(())
 }
 fn check_live(app: &AppSrc) -> Result<()> {
     app.bus().ok_or(anyhow!("App source is closed"))?;
@@ -488,9 +586,10 @@ fn pipe_h264(bin: &Element, stream_config: &StreamConfig) -> Result<Linked> {
 
     source.set_is_live(false);
     source.set_block(false);
-    source.set_min_latency(1000 / (stream_config.fps as i64));
+    source.set_min_latency(1000 / (stream_config.fps.max(1) as i64));
     source.set_property("emit-signals", false);
-    source.set_max_bytes(buffer_size as u64);
+    source.set_max_bytes(appsrc_max_bytes(buffer_size));
+    source.set_leaky_type(AppLeakyType::Downstream);
     source.set_do_timestamp(false);
     source.set_stream_type(AppStreamType::Stream);
 
@@ -539,9 +638,10 @@ fn pipe_h265(bin: &Element, stream_config: &StreamConfig) -> Result<Linked> {
         .map_err(|_| anyhow!("Cannot cast to appsrc."))?;
     source.set_is_live(false);
     source.set_block(false);
-    source.set_min_latency(1000 / (stream_config.fps as i64));
+    source.set_min_latency(1000 / (stream_config.fps.max(1) as i64));
     source.set_property("emit-signals", false);
-    source.set_max_bytes(buffer_size as u64);
+    source.set_max_bytes(appsrc_max_bytes(buffer_size));
+    source.set_leaky_type(AppLeakyType::Downstream);
     source.set_do_timestamp(false);
     source.set_stream_type(AppStreamType::Stream);
 
@@ -592,9 +692,10 @@ fn pipe_aac(bin: &Element, stream_config: &StreamConfig) -> Result<Linked> {
 
     source.set_is_live(false);
     source.set_block(false);
-    source.set_min_latency(1000 / (stream_config.fps as i64));
+    source.set_min_latency(1000 / (stream_config.fps.max(1) as i64));
     source.set_property("emit-signals", false);
-    source.set_max_bytes(buffer_size as u64);
+    source.set_max_bytes(appsrc_max_bytes(buffer_size));
+    source.set_leaky_type(AppLeakyType::Downstream);
     source.set_do_timestamp(false);
     source.set_stream_type(AppStreamType::Stream);
 
@@ -678,9 +779,10 @@ fn pipe_adpcm(bin: &Element, block_size: u32, stream_config: &StreamConfig) -> R
         .map_err(|_| anyhow!("Cannot cast to appsrc."))?;
     source.set_is_live(false);
     source.set_block(false);
-    source.set_min_latency(1000 / (stream_config.fps as i64));
+    source.set_min_latency(1000 / (stream_config.fps.max(1) as i64));
     source.set_property("emit-signals", false);
-    source.set_max_bytes(buffer_size as u64);
+    source.set_max_bytes(appsrc_max_bytes(buffer_size));
+    source.set_leaky_type(AppLeakyType::Downstream);
     source.set_do_timestamp(false);
     source.set_stream_type(AppStreamType::Stream);
 
@@ -750,9 +852,10 @@ fn pipe_silence(bin: &Element, stream_config: &StreamConfig) -> Result<Linked> {
 
     source.set_is_live(false);
     source.set_block(false);
-    source.set_min_latency(1000 / (stream_config.fps as i64));
+    source.set_min_latency(1000 / (stream_config.fps.max(1) as i64));
     source.set_property("emit-signals", false);
-    source.set_max_bytes(buffer_size as u64);
+    source.set_max_bytes(appsrc_max_bytes(buffer_size));
+    source.set_leaky_type(AppLeakyType::Downstream);
     source.set_do_timestamp(false);
     source.set_stream_type(AppStreamType::Stream);
 
@@ -921,6 +1024,12 @@ fn make_queue(name: &str, buffer_size: u32) -> AnyResult<Element> {
             .unwrap_or(0),
     );
     Ok(queue)
+}
+
+/// Upper bound for the queued data inside an appsrc (about 4 seconds of
+/// stream, at least 1 MiB). Older data is dropped beyond this.
+fn appsrc_max_bytes(buffer_size: u32) -> u64 {
+    std::cmp::max(buffer_size as u64 * 16, 1024 * 1024)
 }
 
 fn buffer_size(bitrate: u32) -> u32 {
