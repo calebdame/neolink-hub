@@ -55,6 +55,20 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Camera compatibility fixes, each from an upstream issue or PR:
+  TCP discovery requests AES, which E1 firmware 2611071464 requires (upstream
+  PR [#433](https://github.com/QuantumEntangledAndy/neolink/pull/433) by
+  JvdBBBB); PTZ preset lists without `<command>` parse (upstream PR
+  [#406](https://github.com/QuantumEntangledAndy/neolink/pull/406) by
+  Tahutipai Malix, issue #326); TalkAbility with several `audioStreamMode`
+  entries parses (upstream PR
+  [#415](https://github.com/QuantumEntangledAndy/neolink/pull/415) by
+  nythtech-nl, issue #371); empty `rfID`/`sensitivity` in the PIR config parse
+  (issue #397); a 400 reply to the keep-alive ping means "pings unsupported"
+  instead of a reconnect loop (issue #417); and `update_time` keeps the
+  camera's timezone, with the camera's UTC offset now read with the right
+  sign (issue #361).
+  ([#12](https://github.com/calebdame/neolink-hub/pull/12))
 - Config: `NEO_LINK_PORT` now sets the RTSP port (overriding `bind_port`); it
   was documented for the container but ignored (upstream issues #352, #305).
   The image no longer sets a default for it. A `[bind]` table or a quoted
