@@ -178,7 +178,49 @@ fn try_build_timestamp(
             .with_second(second)
             .ok_or(Error::TimeParse)?,
     )?;
-    let offset = UtcOffset::from_whole_seconds(timezone)?;
+    // Reolink uses positive seconds to indicate a negative UTC offset (the
+    // same convention set_time writes)
+    let offset = UtcOffset::from_whole_seconds(-timezone)?;
 
     Ok(PrimitiveDateTime::new(date, time).assume_offset(offset))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::{datetime, offset};
+
+    #[test]
+    fn camera_timezone_is_seconds_west_of_utc() {
+        // A camera set to UTC-7 reports time_zone = 25200
+        let t = try_build_timestamp(25200, 2026, 12, 4, 14, 43, 51).unwrap();
+        assert_eq!(t, datetime!(2026-12-04 14:43:51 -07:00));
+        assert_eq!(t.offset(), offset!(-07:00));
+        assert_eq!(
+            t.to_offset(offset!(UTC)),
+            datetime!(2026-12-04 21:43:51 UTC)
+        );
+
+        let t = try_build_timestamp(-3600, 2026, 6, 1, 12, 0, 0).unwrap();
+        assert_eq!(t.offset(), offset!(+01:00));
+    }
+
+    #[test]
+    fn set_time_round_trips_the_offset() {
+        // set_time writes time_zone = -offset in whole seconds
+        let now = datetime!(2026-12-04 21:43:51 UTC).to_offset(offset!(-07:00));
+        let time_zone = -now.offset().whole_seconds();
+        assert_eq!(time_zone, 25200);
+        let back = try_build_timestamp(
+            time_zone,
+            now.year(),
+            now.month().into(),
+            now.day(),
+            now.hour(),
+            now.minute(),
+            now.second(),
+        )
+        .unwrap();
+        assert_eq!(back, now);
+    }
 }
