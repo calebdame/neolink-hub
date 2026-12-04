@@ -13,6 +13,11 @@ links to the pull request that made the change.
 
 ### Added
 
+- CLI: a global `--timeout <SECONDS>` for one-shot commands (`image`, `pir`,
+  `battery`, `reboot`, `ptz`, `talk`, ...). Without it an unreachable camera
+  is retried forever; with it the command exits with an error (upstream issue
+  #311).
+  ([#16](https://github.com/calebdame/neolink-hub/pull/16))
 - MQTT: `publish_config` and `accept_config` options in `[mqtt]` to stop
   publishing the config (retained) to `neolink/config` and to ignore configs
   received there. Both default to `true` (previous behaviour); turning both

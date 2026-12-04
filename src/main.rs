@@ -86,6 +86,17 @@ async fn main() -> Result<()> {
 
     let neo_reactor = NeoReactor::new(config.clone()).await;
 
+    let timeout = opt.timeout;
+    let long_running = match &opt.cmd {
+        None | Some(Command::Mqtt(_)) => true,
+        #[cfg(feature = "gstreamer")]
+        Some(Command::Rtsp(_)) | Some(Command::MqttRtsp(_)) => true,
+        _ => false,
+    };
+    if timeout.is_some() && long_running {
+        warn!("--timeout only applies to one-shot commands; ignoring it");
+    }
+
     match opt.cmd {
         #[cfg(feature = "gstreamer")]
         None => {
@@ -109,20 +120,20 @@ async fn main() -> Result<()> {
             rtsp::main(opts, neo_reactor.clone()).await?;
         }
         Some(Command::StatusLight(opts)) => {
-            statusled::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, statusled::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Reboot(opts)) => {
-            reboot::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, reboot::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Pir(opts)) => {
-            pir::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, pir::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Ptz(opts)) => {
-            ptz::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, ptz::main(opts, neo_reactor.clone())).await?;
         }
         #[cfg(feature = "gstreamer")]
         Some(Command::Talk(opts)) => {
-            talk::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, talk::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Mqtt(opts)) => {
             mqtt::main(opts, neo_reactor.clone()).await?;
@@ -136,18 +147,34 @@ async fn main() -> Result<()> {
         }
         #[cfg(feature = "gstreamer")]
         Some(Command::Image(opts)) => {
-            image::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, image::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Battery(opts)) => {
-            battery::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, battery::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Services(opts)) => {
-            services::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, services::main(opts, neo_reactor.clone())).await?;
         }
         Some(Command::Users(opts)) => {
-            users::main(opts, neo_reactor.clone()).await?;
+            one_shot(timeout, users::main(opts, neo_reactor.clone())).await?;
         }
     }
 
     Ok(())
+}
+
+/// Run a one-shot command, giving up after `timeout` seconds if set.
+/// Without a timeout an unreachable camera is retried forever.
+async fn one_shot(
+    timeout: Option<u64>,
+    command: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    match timeout {
+        None => command.await,
+        Some(secs) => tokio::time::timeout(std::time::Duration::from_secs(secs), command)
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!("Timed out after {secs} s (camera unreachable or not responding)")
+            })?,
+    }
 }
