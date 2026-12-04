@@ -9,7 +9,6 @@ arch:
   - amd64
 init: false
 startup: services
-boot: auto
 host_network: true
 environment:
   NEO_LINK_HA_ADDON: "1"
