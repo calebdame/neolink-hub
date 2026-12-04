@@ -24,7 +24,8 @@ engineered.
 
 - RTSP clients of the same camera stream share one camera stream instead of
   each starting (and stopping) their own, and a new client starts from a
-  cached keyframe within a fraction of a second.
+  cached keyframe within a fraction of a second (see
+  [docs/stream-hub.md](docs/stream-hub.md)).
 - Fixed resource leaks and stalls that made long-running RTSP servers grow
   until they were killed, and bounded every per-client queue (see
   [docs/rtsp-clients.md](docs/rtsp-clients.md)).

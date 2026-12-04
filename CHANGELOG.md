@@ -7,6 +7,15 @@ links to the pull request that made the change.
 
 ## Unreleased
 
+### Added
+
+- RTSP: a stream hub shares one camera stream per camera and stream kind
+  between all RTSP clients, so a client leaving no longer stops the stream for
+  the others. The hub caches the current GOP, so a new client gets a keyframe
+  within about 0.1-0.4 s instead of 6-10 s. The camera stream stops 30 s after
+  the last client leaves. See [docs/stream-hub.md](docs/stream-hub.md).
+  ([#6](https://github.com/calebdame/neolink-hub/pull/6))
+
 ### Fixed
 
 - RTSP: hardened per-client pipelines against stalls, teardown and camera
