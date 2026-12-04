@@ -64,6 +64,7 @@ RUN apt-get update && \
         ca-certificates \
         openssl \
         iputils-ping \
+        jq \
         gstreamer1.0-tools \
         fontconfig-config \
         fonts-dejavu-core && \
@@ -111,6 +112,7 @@ COPY --from=build \
   /usr/local/src/neolink/target/release/neolink \
   /usr/local/bin/neolink
 COPY docker/entrypoint.sh /entrypoint.sh
+COPY docker/ha-addon-config.sh /usr/local/bin/ha-addon-config
 
 # Check that every GStreamer element neolink can use is present and that
 # the splash and talk pipelines work. This also writes the plugin registry

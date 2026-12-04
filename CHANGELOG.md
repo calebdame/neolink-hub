@@ -13,6 +13,15 @@ links to the pull request that made the change.
 
 ### Added
 
+- Home Assistant add-on (`ha-addon/neolink-hub`, repository
+  `https://github.com/calebdame/neolink-hub`) for aarch64 and amd64. It runs
+  the published image; the entrypoint turns the add-on options (cameras, RTSP
+  users, port, log level, worker threads, a single allocator arena, GOP cache
+  limits) into `neolink.toml` when `NEO_LINK_HA_ADDON` is set, so plain Docker
+  use is unchanged. The image gains `jq` (about 1 MB) for this. CI lints the
+  add-on, checks that its version matches the crate version (the image tag
+  it pulls) and tests the generated config.
+  ([#PR](https://github.com/calebdame/neolink-hub/pull/PR))
 - Docker: the published image is multi-arch, `linux/amd64` and
   `linux/arm64`, so it runs on 64-bit Raspberry Pi and other ARM boards.
   Each architecture is built natively on its own GitHub runner and the tags

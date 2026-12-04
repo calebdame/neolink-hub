@@ -1,0 +1,44 @@
+name: Neolink Hub
+version: "0.6.3-hub.1"
+slug: neolink_hub
+description: RTSP bridge for Reolink cameras that only speak Baichuan (port 9000), such as the E1 and battery cameras
+url: https://github.com/calebdame/neolink-hub/tree/master/ha-addon/neolink-hub
+image: ghcr.io/calebdame/neolink-hub
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+boot: auto
+host_network: true
+environment:
+  NEO_LINK_HA_ADDON: "1"
+  NEO_LINK_MODE: rtsp
+options:
+  port: 8554
+  log_level: info
+  worker_threads: 2
+  low_memory: true
+  gop_max_frames: 600
+  gop_max_mib: 16
+  users: []
+  cameras: []
+schema:
+  port: port
+  bind: str?
+  log_level: list(error|warn|info|debug|trace)
+  worker_threads: int(0,64)
+  low_memory: bool
+  gop_max_frames: int(0,100000)
+  gop_max_mib: int(0,1024)
+  users:
+    - name: match(^[A-Za-z0-9._-]+$)
+      password: password
+  cameras:
+    - name: match(^[A-Za-z0-9_-]+$)
+      username: str
+      password: password
+      address: str?
+      uid: str?
+      stream: list(all|both|main|sub|none)?
+      enabled: bool?

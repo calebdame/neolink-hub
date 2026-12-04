@@ -89,6 +89,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       gstreamer1.0-plugins-bad dnsutils && rm -rf /var/lib/apt/lists/*
 ```
 
+### Home Assistant add-on
+
+The repository is also a Home Assistant add-on repository. In Home Assistant
+open **Settings > Add-ons > Add-on store**, choose **Repositories** in the
+menu, add `https://github.com/calebdame/neolink-hub` and install **Neolink
+Hub**. The add-on runs the same image (aarch64 and amd64), and its options
+(cameras, RTSP users, port, log level) are turned into `neolink.toml` at
+start. See [ha-addon/neolink-hub/DOCS.md](ha-addon/neolink-hub/DOCS.md).
+
 ### Building from source
 
 neolink-hub is a Rust program that links against GStreamer. On Debian or
