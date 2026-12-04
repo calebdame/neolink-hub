@@ -40,4 +40,5 @@ schema:
       address: str?
       uid: str?
       stream: list(all|both|main|sub|none)?
+      audio: bool?
       enabled: bool?
