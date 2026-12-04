@@ -48,8 +48,19 @@ jobs:
       - run: cargo clippy --workspace --all-targets
 
   test:
-    name: build and test
-    runs-on: ubuntu-24.04
+    # The amd64 job keeps the plain name, which branch protection requires.
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: build and test
+            arch: amd64
+            runner: ubuntu-24.04
+          - name: build and test (arm64)
+            arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Install system dependencies
@@ -59,7 +70,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: test
+          shared-key: test-${{ matrix.arch }}
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked

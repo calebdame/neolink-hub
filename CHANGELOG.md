@@ -13,6 +13,11 @@ links to the pull request that made the change.
 
 ### Added
 
+- Docker: the published image is multi-arch, `linux/amd64` and
+  `linux/arm64`, so it runs on 64-bit Raspberry Pi and other ARM boards.
+  Each architecture is built natively on its own GitHub runner and the tags
+  point to a manifest list. CI also builds and tests on arm64.
+  ([#18](https://github.com/calebdame/neolink-hub/pull/18))
 - CLI: a global `--timeout <SECONDS>` for one-shot commands (`image`, `pir`,
   `battery`, `reboot`, `ptz`, `talk`, ...). Without it an unreachable camera
   is retried forever; with it the command exits with an error (upstream issue
