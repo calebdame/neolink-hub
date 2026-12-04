@@ -35,6 +35,16 @@ bind = "0.0.0.0"
 # mqtt.port = 1883
 # mqtt.credentials = ["mqtt_user", "mqtt_password"]
 
+# Stream hub (see docs/stream-hub.md). All RTSP clients of a camera stream
+# share one camera stream, and the current GOP is cached so that new clients
+# start at once. These are the defaults; uncomment to change them for every
+# camera. Each camera can override them in its own [cameras.stream_hub] table.
+#[stream_hub]
+# enabled = true              # false: every client starts its own camera stream
+# gop_max_frames = 600        # GOP cache limit in frames (0 disables the cache)
+# gop_max_bytes = 16777216    # GOP cache limit in bytes (0 disables the cache)
+# idle_stop = 30              # seconds to keep streaming after the last client left
+
 
 [[cameras]]
 name = "driveway"
@@ -101,3 +111,9 @@ address = "192.168.1.245:9000"
 # **Note**: that unlike in the official client the numbering starts from 0 not 1.
 # An 8 channel NVR would have channels 0 through 7
 # channel_id = 0
+
+# Per camera stream hub settings. Unset values use the global [stream_hub]
+# table. This must come after the other settings of the camera.
+# [cameras.stream_hub]
+# enabled = false
+# idle_stop = 5

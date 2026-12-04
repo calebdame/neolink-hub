@@ -61,6 +61,46 @@ When the last client leaves, the hub keeps the camera stream running for
 After that it stops the camera stream and clears the cache. The next client
 starts it again, which takes as long as a cold start.
 
+## Configuration
+
+The hub is on by default. Its settings go in a global `[stream_hub]` table and
+can be overridden per camera in a `[cameras.stream_hub]` table; values not set
+for a camera fall back to the global table, then to the defaults below.
+
+| Setting          | Default    | Meaning                                                                                      |
+| ---------------- | ---------- | -------------------------------------------------------------------------------------------- |
+| `enabled`        | `true`     | Share one camera stream between clients. `false` starts a camera stream per client.          |
+| `gop_max_frames` | `600`      | GOP cache limit in frames. `0` disables the cache (clients wait for the next keyframe).      |
+| `gop_max_bytes`  | `16777216` | GOP cache limit in bytes of frame payload. `0` disables the cache.                          |
+| `idle_stop`      | `30`       | Seconds to keep the camera stream running after the last client left (fractions allowed). |
+
+```toml
+# Defaults for every camera (must come before the [[cameras]] entries)
+[stream_hub]
+idle_stop = 60
+
+[[cameras]]
+name = "driveway"
+username = "admin"
+password = "12345678"
+address = "192.168.1.187:9000"
+
+# Overrides for this camera only (after its other settings)
+[cameras.stream_hub]
+gop_max_frames = 300
+```
+
+With `enabled = false` neolink-hub behaves as before the hub existed: each
+client starts its own camera stream, waits for the next keyframe, and the
+camera stream stops as soon as that client leaves. Because the camera only
+knows streams by kind, a client leaving can then also stop the stream of
+other clients of the same stream kind. Use it only to rule the hub out while
+troubleshooting.
+
+Per camera changes take effect when the camera's configuration is updated
+(for example over MQTT), which restarts its RTSP streams. Changes to the
+global table take effect when neolink-hub restarts.
+
 ## Tip: MediaMTX in front of neolink-hub
 
 For many viewers, or viewers on other protocols (WebRTC, HLS), let

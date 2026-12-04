@@ -49,6 +49,11 @@ pub(crate) struct Config {
     #[validate(nested)]
     #[serde(default)]
     pub(crate) users: Vec<UserConfig>,
+
+    /// Defaults for the RTSP stream hub of every camera
+    #[validate(nested)]
+    #[serde(default)]
+    pub(crate) stream_hub: StreamHubConfig,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Validate, PartialEq, Eq)]
@@ -218,6 +223,113 @@ pub(crate) struct CameraConfig {
 
     #[serde(default = "default_false", alias = "idle", alias = "idle_disc")]
     pub(crate) idle_disconnect: bool,
+
+    /// Per camera overrides of the global `[stream_hub]` settings
+    #[validate(nested)]
+    #[serde(default)]
+    pub(crate) stream_hub: StreamHubOverride,
+}
+
+/// Settings of the RTSP stream hub, which shares one camera stream per stream
+/// kind between all RTSP clients and caches the current GOP for fast start.
+#[derive(Debug, Deserialize, Serialize, Validate, Clone, PartialEq)]
+pub(crate) struct StreamHubConfig {
+    /// Share one camera stream between all clients. When false every client
+    /// starts its own camera stream (the behaviour before the hub existed).
+    #[serde(default = "default_true")]
+    pub(crate) enabled: bool,
+
+    /// Maximum number of frames kept in the GOP cache (0 disables the cache)
+    #[validate(range(
+        max = 100000,
+        message = "Invalid gop_max_frames",
+        code = "gop_max_frames"
+    ))]
+    #[serde(default = "default_gop_max_frames")]
+    pub(crate) gop_max_frames: usize,
+
+    /// Maximum payload bytes kept in the GOP cache (0 disables the cache)
+    #[validate(range(
+        max = 1073741824,
+        message = "Invalid gop_max_bytes",
+        code = "gop_max_bytes"
+    ))]
+    #[serde(default = "default_gop_max_bytes")]
+    pub(crate) gop_max_bytes: usize,
+
+    /// Seconds to keep the camera stream running after the last client left
+    #[validate(range(
+        min = 0.0,
+        max = 86400.0,
+        message = "Invalid idle_stop",
+        code = "idle_stop"
+    ))]
+    #[serde(default = "default_idle_stop")]
+    pub(crate) idle_stop: f64,
+}
+
+impl Default for StreamHubConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            gop_max_frames: default_gop_max_frames(),
+            gop_max_bytes: default_gop_max_bytes(),
+            idle_stop: default_idle_stop(),
+        }
+    }
+}
+
+fn default_gop_max_frames() -> usize {
+    600
+}
+
+fn default_gop_max_bytes() -> usize {
+    16 * 1024 * 1024
+}
+
+fn default_idle_stop() -> f64 {
+    30.0
+}
+
+/// Per camera `[cameras.stream_hub]` table. Unset values fall back to the
+/// global `[stream_hub]` table.
+#[derive(Debug, Default, Deserialize, Serialize, Validate, Clone, PartialEq)]
+pub(crate) struct StreamHubOverride {
+    pub(crate) enabled: Option<bool>,
+
+    #[validate(range(
+        max = 100000,
+        message = "Invalid gop_max_frames",
+        code = "gop_max_frames"
+    ))]
+    pub(crate) gop_max_frames: Option<usize>,
+
+    #[validate(range(
+        max = 1073741824,
+        message = "Invalid gop_max_bytes",
+        code = "gop_max_bytes"
+    ))]
+    pub(crate) gop_max_bytes: Option<usize>,
+
+    #[validate(range(
+        min = 0.0,
+        max = 86400.0,
+        message = "Invalid idle_stop",
+        code = "idle_stop"
+    ))]
+    pub(crate) idle_stop: Option<f64>,
+}
+
+impl StreamHubOverride {
+    /// The settings for this camera: its own values, else the global ones
+    pub(crate) fn resolve(&self, global: &StreamHubConfig) -> StreamHubConfig {
+        StreamHubConfig {
+            enabled: self.enabled.unwrap_or(global.enabled),
+            gop_max_frames: self.gop_max_frames.unwrap_or(global.gop_max_frames),
+            gop_max_bytes: self.gop_max_bytes.unwrap_or(global.gop_max_bytes),
+            idle_stop: self.idle_stop.unwrap_or(global.idle_stop),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate, Clone, PartialEq, Eq, Hash)]
@@ -531,5 +643,57 @@ fn validate_camera_config(camera_config: &CameraConfig) -> Result<(), Validation
             "Either camera address or uid must be given",
         )),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAMERA: &str = r#"
+[[cameras]]
+name = "cam"
+username = "admin"
+address = "192.168.1.10"
+"#;
+
+    #[test]
+    fn stream_hub_defaults() {
+        let config: Config = toml::from_str(CAMERA).unwrap();
+        assert_eq!(config.stream_hub, StreamHubConfig::default());
+        let resolved = config.cameras[0].stream_hub.resolve(&config.stream_hub);
+        assert!(resolved.enabled);
+        assert_eq!(resolved.gop_max_frames, 600);
+        assert_eq!(resolved.gop_max_bytes, 16 * 1024 * 1024);
+        assert_eq!(resolved.idle_stop, 30.0);
+    }
+
+    #[test]
+    fn stream_hub_camera_overrides_global() {
+        let toml = format!(
+            r#"
+[stream_hub]
+gop_max_frames = 300
+idle_stop = 10
+{CAMERA}
+[cameras.stream_hub]
+enabled = false
+idle_stop = 0.5
+"#
+        );
+        let config: Config = toml::from_str(&toml).unwrap();
+        config.validate().unwrap();
+        let resolved = config.cameras[0].stream_hub.resolve(&config.stream_hub);
+        assert!(!resolved.enabled);
+        assert_eq!(resolved.gop_max_frames, 300);
+        assert_eq!(resolved.gop_max_bytes, 16 * 1024 * 1024);
+        assert_eq!(resolved.idle_stop, 0.5);
+    }
+
+    #[test]
+    fn stream_hub_rejects_negative_idle_stop() {
+        let toml = format!("[stream_hub]\nidle_stop = -1.0\n{CAMERA}");
+        let config: Config = toml::from_str(&toml).unwrap();
+        assert!(config.validate().is_err());
     }
 }

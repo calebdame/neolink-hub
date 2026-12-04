@@ -126,6 +126,10 @@ Start the RTSP server with:
 ./neolink rtsp --config=neolink.toml
 ```
 
+The stream hub that shares camera streams between clients can be tuned or
+turned off with a `[stream_hub]` table (globally or per camera); see
+[docs/stream-hub.md](docs/stream-hub.md#configuration) and the sample config.
+
 Each camera is then served at `rtsp://<host>:8554/<name>/main` and
 `rtsp://<host>:8554/<name>/sub` (plus the older `mainStream`/`subStream`
 paths).
