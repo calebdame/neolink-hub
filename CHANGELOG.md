@@ -55,6 +55,14 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Talk: audio is paced by the wall clock instead of waiting for a camera
+  acknowledgement per block, so talk no longer falls behind real time (a 60 s
+  talk ended 24 s late on a doorbell) and plays without gaps (from upstream PR
+  [#420](https://github.com/QuantumEntangledAndy/neolink/pull/420) by
+  vertoforce). On a 422 reply the talk request is now resent after the reset,
+  instead of echoing the camera's own reply (from vertoforce/neolink
+  `c77bd5c`).
+  ([#14](https://github.com/calebdame/neolink-hub/pull/14))
 - Camera compatibility fixes, each from an upstream issue or PR:
   TCP discovery requests AES, which E1 firmware 2611071464 requires (upstream
   PR [#433](https://github.com/QuantumEntangledAndy/neolink/pull/433) by
