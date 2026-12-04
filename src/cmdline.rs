@@ -4,13 +4,17 @@ use std::str::FromStr;
 
 /// A standards-compliant bridge to Reolink IP cameras
 ///
-/// Neolink is free software released under the GNU AGPL v3.
-/// You can find its source code at https://github.com/thirtythreeforty/neolink
+/// neolink-hub is free software released under the GNU AGPL v3.
+/// You can find its source code at https://github.com/calebdame/neolink-hub
 #[derive(Parser, Debug)]
 #[command(name = "neolink", arg_required_else_help = true, version = crate_version!(), author = crate_authors!("\n"))]
 pub struct Opt {
     #[arg(short, long, global = true, value_parser = PathBuf::from_str)]
     pub config: Option<PathBuf>,
+    /// Give up after this many seconds (one-shot commands such as image,
+    /// pir, battery or reboot; ignored by rtsp and mqtt)
+    #[arg(long, global = true, value_name = "SECONDS")]
+    pub timeout: Option<u64>,
     #[structopt(subcommand)]
     pub cmd: Option<Command>,
 }
