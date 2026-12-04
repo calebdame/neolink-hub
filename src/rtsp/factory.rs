@@ -472,6 +472,7 @@ async fn client_main(
             }
 
             log::trace!("{name}::{stream}: Sending new frames");
+            let mut gate = KeyframeGate::default();
             loop {
                 if torn_down.load(Ordering::Acquire) {
                     return Ok("media torn down");
@@ -484,7 +485,11 @@ async fn client_main(
                 }) {
                     Ok(Ok(data)) => data,
                     Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
-                        log::debug!("{name}::{stream}: Client lagged, skipped {n} frames");
+                        log::debug!(
+                            "{name}::{stream}: Client lagged, skipped {n} frames, \
+                             resuming video at the next keyframe"
+                        );
+                        gate.lagged();
                         continue;
                     }
                     Ok(Err(broadcast::error::RecvError::Closed)) => {
@@ -497,6 +502,13 @@ async fn client_main(
                         continue;
                     }
                 };
+                if !gate.admit(&data) {
+                    // Keep the video clock running across the dropped frames
+                    if let BcMedia::Pframe(BcMediaPframe { microseconds, .. }) = &data {
+                        vid.live(*microseconds, stream_config.fps);
+                    }
+                    continue;
+                }
                 let all_pushed = send_to_sources(
                     data,
                     &vid_src,
@@ -577,6 +589,34 @@ fn send_to_sources(
         _ => {}
     }
     Ok(all_pushed)
+}
+
+/// After a client lagged behind the broadcast channel and lost frames, its
+/// decoder would get P-frames that refer to frames it never saw, which
+/// shows as grey or green smears until the next keyframe. The gate drops
+/// video from the lag until the next keyframe. Audio passes through.
+#[derive(Default, Debug)]
+struct KeyframeGate {
+    waiting: bool,
+}
+
+impl KeyframeGate {
+    /// Frames were lost: wait for the next keyframe
+    fn lagged(&mut self) {
+        self.waiting = true;
+    }
+
+    /// Whether this frame should be sent to the client
+    fn admit(&mut self, media: &BcMedia) -> bool {
+        match media {
+            BcMedia::Iframe(_) => {
+                self.waiting = false;
+                true
+            }
+            BcMedia::Pframe(_) => !self.waiting,
+            _ => true,
+        }
+    }
 }
 
 /// Camera timestamp steps between video frames larger than this, or
@@ -1217,6 +1257,49 @@ fn buffer_size(bitrate: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn iframe() -> BcMedia {
+        BcMedia::Iframe(BcMediaIframe {
+            video_type: VideoType::H264,
+            microseconds: 0,
+            time: None,
+            data: vec![0; 32],
+        })
+    }
+
+    fn pframe() -> BcMedia {
+        BcMedia::Pframe(BcMediaPframe {
+            video_type: VideoType::H264,
+            microseconds: 0,
+            data: vec![0; 32],
+        })
+    }
+
+    fn aac() -> BcMedia {
+        BcMedia::Aac(neolink_core::bcmedia::model::BcMediaAac { data: vec![0; 32] })
+    }
+
+    #[test]
+    fn gate_passes_everything_without_lag() {
+        let mut gate = KeyframeGate::default();
+        assert!(gate.admit(&pframe()));
+        assert!(gate.admit(&iframe()));
+        assert!(gate.admit(&pframe()));
+        assert!(gate.admit(&aac()));
+    }
+
+    #[test]
+    fn gate_drops_p_frames_after_lag_until_keyframe() {
+        let mut gate = KeyframeGate::default();
+        assert!(gate.admit(&iframe()));
+        assert!(gate.admit(&pframe()));
+        gate.lagged();
+        assert!(!gate.admit(&pframe()));
+        assert!(gate.admit(&aac()), "audio keeps flowing");
+        assert!(!gate.admit(&pframe()));
+        assert!(gate.admit(&iframe()));
+        assert!(gate.admit(&pframe()));
+    }
 
     #[test]
     fn first_video_frame_is_at_zero() {
