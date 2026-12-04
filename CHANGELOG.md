@@ -135,6 +135,17 @@ links to the pull request that made the change.
 
 ### Changed
 
+- Docker: the image is about half the size (amd64: 722 MB to about 355 MB).
+  Debian's GStreamer plugin packages depend on GTK, Mesa/LLVM, speech
+  synthesis and much more that neolink never loads; the image now copies
+  only the plugins neolink uses and their libraries onto
+  `debian:bookworm-slim` (`docker/collect-runtime.sh`), and the build fails if
+  any element neolink can create is missing. RTSP (H.264 and H.265, TCP and
+  UDP), audio, the splash screen, `image` and `talk` work as before. The
+  `dnsutils` package (`dig`, `nslookup`) is no longer included; `getent hosts`
+  and `ping` still are, and the README shows how to extend the image.
+  ([#PR](https://github.com/calebdame/neolink-hub/pull/PR))
+
 - Docs: rewrote the README for neolink-hub (installation from the GHCR image
   or from source, credits to the Neolink authors), pointed the guides in
   `docs/` and the Kubernetes example at this repository and its image, and

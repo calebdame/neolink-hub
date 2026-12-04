@@ -54,8 +54,48 @@ RUN  echo "TARGETPLATFORM: ${TARGETPLATFORM}"; \
     cargo build --release; \
   fi
 
+# Runtime base: the small Debian packages the image keeps under dpkg's
+# control. The GStreamer plugins and libraries are added by the stages below.
+FROM debian:bookworm-slim AS runtime-base
+# hadolint ignore=DL3008
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+        ca-certificates \
+        openssl \
+        iputils-ping \
+        gstreamer1.0-tools \
+        fontconfig-config \
+        fonts-dejavu-core && \
+    apt-get clean -y && rm -rf /var/lib/apt/lists/*
+
+# Full GStreamer install, used only to collect the plugins neolink uses and
+# the libraries they need (see docker/collect-runtime.sh). Debian's plugin
+# packages pull in GTK, Mesa/LLVM and much more that neolink never loads.
+# (gstreamer1.0-x provides the pango plugin used for the splash text.)
+FROM debian:bookworm-slim AS gstreamer
+# hadolint ignore=DL3008
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+        libgstrtspserver-1.0-0 \
+        libgstreamer1.0-0 \
+        gstreamer1.0-plugins-base \
+        gstreamer1.0-x \
+        gstreamer1.0-plugins-good \
+        gstreamer1.0-plugins-bad \
+        gstreamer1.0-libav && \
+    apt-get clean -y && rm -rf /var/lib/apt/lists/*
+COPY docker/collect-runtime.sh /usr/local/bin/collect-runtime.sh
+COPY --from=runtime-base /var/lib/dpkg/status /tmp/base-dpkg-status
+COPY --from=build \
+  /usr/local/src/neolink/target/release/neolink \
+  /usr/local/bin/neolink
+RUN sh /usr/local/bin/collect-runtime.sh \
+      /usr/local/bin/neolink /tmp/base-dpkg-status /runtime
+
 # Create the release container. Match the base OS used to build
-FROM debian:bookworm-slim
+FROM runtime-base
 ARG TARGETPLATFORM
 ARG REPO
 ARG VERSION
@@ -66,32 +106,42 @@ LABEL repository="$REPO"
 LABEL version="$VERSION"
 LABEL maintainer="$OWNER"
 
-# hadolint ignore=DL3008
-RUN apt-get update && \
-    apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends \
-        openssl \
-        dnsutils \
-        iputils-ping \
-        ca-certificates \
-        libgstrtspserver-1.0-0 \
-        libgstreamer1.0-0 \
-        gstreamer1.0-tools \
-        gstreamer1.0-x \
-        gstreamer1.0-plugins-base \
-        gstreamer1.0-plugins-good \
-        gstreamer1.0-plugins-bad \
-        gstreamer1.0-libav && \
-    apt-get clean -y && rm -rf /var/lib/apt/lists/*
-
+COPY --from=gstreamer /runtime/ /
 COPY --from=build \
   /usr/local/src/neolink/target/release/neolink \
   /usr/local/bin/neolink
 COPY docker/entrypoint.sh /entrypoint.sh
 
-RUN gst-inspect-1.0; \
+# Check that every GStreamer element neolink can use is present and that
+# the splash and talk pipelines work. This also writes the plugin registry
+# into the image, so the first start does not have to scan the plugins.
+RUN ldconfig && \
     chmod +x "/usr/local/bin/neolink" && \
     "/usr/local/bin/neolink" --version && \
+    for element in \
+        appsrc appsink queue queue2 fakesink \
+        h264parse h265parse rtph264pay rtph265pay \
+        aacparse faad avdec_aac adpcmdec adpcmenc \
+        audioconvert audioresample audiotestsrc volume rtpL16pay \
+        videotestsrc textoverlay jpegenc rtpjpegpay \
+        decodebin avdec_h264 avdec_h265 \
+        rtpbin udpsrc udpsink \
+        autoaudiosrc pulsesrc wavparse; do \
+      gst-inspect-1.0 --exists "$element" || \
+        { echo "Missing GStreamer element: $element"; exit 1; }; \
+    done && \
+    if [ -n "$(gst-inspect-1.0 -b | grep -v '^Blacklisted files:\|^Total count: 0')" ]; then \
+      gst-inspect-1.0 -b; exit 1; \
+    fi && \
+    gst-launch-1.0 -q videotestsrc num-buffers=1 \
+      ! video/x-raw,width=896,height=512 \
+      ! textoverlay text="Stream not Ready" font-desc="Sans, 32" \
+      ! jpegenc ! rtpjpegpay ! fakesink && \
+    gst-launch-1.0 -q audiotestsrc num-buffers=10 \
+      ! audioconvert ! audioresample \
+      ! audio/x-raw,rate=8000,channels=1 \
+      ! volume volume=1.0 ! queue \
+      ! adpcmenc blockalign=512 layout=dvi ! fakesink && \
     mkdir -m 0700 /root/.config/
 
 # NEO_LINK_PORT is not set here: when set it overrides bind_port from the
