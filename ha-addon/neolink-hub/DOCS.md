@@ -66,6 +66,8 @@ cameras:
   - **stream** (optional): `all` (default), `both` (main and sub), `main`,
     `sub` or `none`. Serving only `sub` saves memory and camera bandwidth on
     small devices.
+  - **audio** (optional): `false` serves video-only streams, which saves
+    the audio decoding neolink does for every client.
   - **enabled** (optional): `false` keeps the entry without connecting.
 
 The add-on writes these options to `neolink.toml` at every start. Settings

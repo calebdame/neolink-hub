@@ -35,6 +35,7 @@ jq -r '
     kv("address"; .address),
     kv("uid"; .uid),
     kv("stream"; .stream),
+    (if .audio == false then "audio = false" else empty end),
     (if .enabled == false then "enabled = false" else empty end),
     "")
 ' "$options" > "$out"

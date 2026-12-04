@@ -27,4 +27,5 @@ configuration:
     description: >-
       One entry per camera: name (used in the RTSP path), username, password,
       and either address (IP or IP:port, default port 9000) or uid. stream is
-      all (default), both (main and sub), main, sub or none.
+      all (default), both (main and sub), main, sub or none. audio: false
+      serves video only.

@@ -101,7 +101,7 @@ jobs:
            "cameras": [{"name": "cam", "username": "admin", "password": "x",
                         "address": "192.168.1.2", "stream": "sub"},
                        {"name": "cam2", "username": "admin", "password": "y",
-                        "uid": "ABCDEF", "enabled": false}]}
+                        "uid": "ABCDEF", "enabled": false, "audio": false}]}
           JSON
           sh docker/ha-addon-config.sh /tmp/options.json /tmp/neolink.toml
-          python3 -c 'import sys, tomllib; c = tomllib.load(open("/tmp/neolink.toml", "rb")); assert c["users"][0]["pass"] == "p\"w\\d", c; assert c["cameras"][0]["stream"] == "sub"; assert c["cameras"][1]["enabled"] is False; print(c["stream_hub"])'
+          python3 -c 'import sys, tomllib; c = tomllib.load(open("/tmp/neolink.toml", "rb")); assert c["users"][0]["pass"] == "p\"w\\d", c; assert c["cameras"][0]["stream"] == "sub"; assert c["cameras"][1]["enabled"] is False; assert c["cameras"][1]["audio"] is False; assert "audio" not in c["cameras"][0]; print(c["stream_hub"])'
