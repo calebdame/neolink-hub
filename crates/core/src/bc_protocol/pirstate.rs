@@ -73,6 +73,9 @@ impl BcCamera {
 
     /// Set the PIR sensor using the [RfAlarmCfg] xml
     pub async fn set_pirstate(&self, rf_alarm_cfg: RfAlarmCfg) -> Result<()> {
+        let mut rf_alarm_cfg = rf_alarm_cfg;
+        // Cameras that reply with an empty rfID still expect it on set
+        rf_alarm_cfg.rf_id.get_or_insert(self.channel_id);
         self.has_ability_rw("rfAlarm").await?;
         let connection = self.get_connection();
         let msg_num = self.new_message_num();

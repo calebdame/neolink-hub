@@ -465,13 +465,23 @@ pub struct RfAlarmCfg {
     /// XML Version
     #[serde(rename = "@version")]
     pub version: String,
-    /// Rfid
-    #[serde(rename = "rfID")]
-    pub rf_id: u8,
+    /// Rfid. Some cameras reply with an empty `<rfID/>`
+    #[serde(
+        rename = "rfID",
+        default,
+        deserialize_with = "empty_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rf_id: Option<u8>,
     /// PIR status
     pub enable: u8,
-    /// PIR sensitivity
-    pub sensitivity: u8,
+    /// PIR sensitivity. Some cameras reply with an empty `<sensitivity/>`
+    #[serde(
+        default,
+        deserialize_with = "empty_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sensitivity: Option<u8>,
     /// PIR sensivalue
     pub sensiValue: u8,
     /// reduce False alarm boolean
@@ -482,6 +492,20 @@ pub struct RfAlarmCfg {
     /// The alarm handle to attach to this Rf
     #[serde(rename = "alarmHandle")]
     pub alarm_handle: AlarmHandle,
+}
+
+/// Deserialize a number that the camera may send as an empty element
+fn empty_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    let value: Option<String> = Option::deserialize(deserializer)?;
+    match value.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => v.parse().map(Some).map_err(serde::de::Error::custom),
+    }
 }
 
 /// TimeBlockList XML
@@ -1967,4 +1991,152 @@ fn test_empty_floodlight_status_list() {
         } if version == "1.1" && floodlight_status_list.is_empty() => {}
         _ => panic!(),
     }
+}
+
+#[test]
+fn test_rf_alarm_cfg_empty_fields() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    // Reply of an Altas PT Ultra (upstream issue #397)
+    let sample = indoc!(
+        r#"<?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <rfAlarmCfg version="1.1">
+        <rfID/>
+        <enable>1</enable>
+        <sensitivity/>
+        <sensiValue>50</sensiValue>
+        <reduceFalseAlarm>0</reduceFalseAlarm>
+        <timeBlockList>
+        <timeBlock>
+        <enable>1</enable>
+        <weekDay>Sunday</weekDay>
+        <beginHour>0</beginHour>
+        <endHour>23</endHour>
+        </timeBlock>
+        </timeBlockList>
+        <alarmHandle>
+        <item>
+        <channel>0</channel>
+        <handleType>snap,rec,push</handleType>
+        </item>
+        </alarmHandle>
+        </rfAlarmCfg>
+        </body>
+        "#
+    );
+    let mut b = BcXml::try_parse(sample.as_bytes()).unwrap();
+    let cfg = b.rf_alarm_cfg.as_mut().unwrap();
+    assert_eq!(cfg.rf_id, None);
+    assert_eq!(cfg.sensitivity, None);
+    assert_eq!(cfg.enable, 1);
+    assert_eq!(cfg.sensiValue, 50);
+
+    // Empty values are left out when sending, rfID is sent once filled in
+    cfg.rf_id = Some(0);
+    let out = String::from_utf8(b.serialize(vec![]).unwrap()).unwrap();
+    assert!(out.contains("<rfID>0</rfID>"), "{out}");
+    assert!(!out.contains("sensitivity"), "{out}");
+}
+
+#[test]
+fn test_rf_alarm_cfg_filled_fields() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    let sample = indoc!(
+        r#"<?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <rfAlarmCfg version="1.1">
+        <rfID>0</rfID>
+        <enable>0</enable>
+        <sensitivity>3</sensitivity>
+        <sensiValue>50</sensiValue>
+        <reduceFalseAlarm>1</reduceFalseAlarm>
+        <timeBlockList/>
+        <alarmHandle/>
+        </rfAlarmCfg>
+        </body>
+        "#
+    );
+    let b = BcXml::try_parse(sample.as_bytes()).unwrap();
+    let cfg = b.rf_alarm_cfg.as_ref().unwrap();
+    assert_eq!(cfg.rf_id, Some(0));
+    assert_eq!(cfg.sensitivity, Some(3));
+    let out = String::from_utf8(b.serialize(vec![]).unwrap()).unwrap();
+    assert!(out.contains("<sensitivity>3</sensitivity>"), "{out}");
+}
+
+#[test]
+fn test_ptz_preset_list_without_command() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    // Preset list reply (upstream issue #326): no <command> element
+    let sample = indoc!(
+        r#"<?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <PtzPreset version="1.1">
+        <channelId>0</channelId>
+        <presetList>
+        <preset>
+        <id>1</id>
+        <name>Door</name>
+        <imageName>preset_1.jpg</imageName>
+        </preset>
+        </presetList>
+        </PtzPreset>
+        </body>
+        "#
+    );
+    let b = BcXml::try_parse(sample.as_bytes()).unwrap();
+    let preset = &b.ptz_preset.as_ref().unwrap().preset_list.preset[0];
+    assert_eq!(preset.id, 1);
+    assert_eq!(preset.name.as_deref(), Some("Door"));
+    assert_eq!(preset.command, "");
+
+    // A move request still carries its command
+    let request = BcXml {
+        ptz_preset: Some(PtzPreset {
+            version: "1.1".to_string(),
+            channel_id: 0,
+            preset_list: PresetList {
+                preset: vec![Preset {
+                    id: 1,
+                    name: None,
+                    command: "toPos".to_string(),
+                }],
+            },
+        }),
+        ..Default::default()
+    };
+    let out = String::from_utf8(request.serialize(vec![]).unwrap()).unwrap();
+    assert!(out.contains("<command>toPos</command>"), "{out}");
+}
+
+#[test]
+fn test_talk_ability_audio_stream_modes() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    // A doorbell advertises two modes (upstream issue #371)
+    let two = indoc!(
+        r#"<?xml version="1.0" encoding="UTF-8" ?>
+        <body>
+        <TalkAbility version="1.1">
+        <duplexList>
+        <duplex>FDX</duplex>
+        </duplexList>
+        <audioStreamModeList>
+        <audioStreamMode>followVideoStream</audioStreamMode>
+        <audioStreamMode>mixAudioStream</audioStreamMode>
+        </audioStreamModeList>
+        </TalkAbility>
+        </body>
+        "#
+    );
+    let b = BcXml::try_parse(two.as_bytes()).unwrap();
+    let modes = &b.talk_ability.as_ref().unwrap().audio_stream_mode_list[0];
+    assert_eq!(
+        modes.audio_stream_mode,
+        ["followVideoStream", "mixAudioStream"]
+    );
+
+    let one = two.replace("<audioStreamMode>mixAudioStream</audioStreamMode>\n", "");
+    let b = BcXml::try_parse(one.as_bytes()).unwrap();
+    let modes = &b.talk_ability.as_ref().unwrap().audio_stream_mode_list[0];
+    assert_eq!(modes.audio_stream_mode, ["followVideoStream"]);
 }
