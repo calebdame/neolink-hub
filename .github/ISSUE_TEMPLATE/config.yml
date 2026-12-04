@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Upstream Neolink
+    url: https://github.com/QuantumEntangledAndy/neolink
+    about: Neolink itself, for problems you can reproduce with an upstream build. Problems with neolink-hub builds or images go in this repository.

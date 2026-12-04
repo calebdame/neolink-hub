@@ -6,6 +6,9 @@
 
 FROM docker.io/rust:slim-bookworm AS build
 ARG TARGETPLATFORM
+# Commit being built, shown in the startup log (see build.rs)
+ARG NEOLINK_COMMIT=""
+ENV NEOLINK_COMMIT=${NEOLINK_COMMIT}
 
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /usr/local/src/neolink

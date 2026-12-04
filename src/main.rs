@@ -66,7 +66,7 @@ async fn main() -> Result<()> {
     env_logger::Builder::from_env(Env::default().default_filter_or("info")).init();
 
     info!(
-        "Neolink {} {}",
+        "neolink-hub {} {}",
         env!("NEOLINK_VERSION"),
         env!("NEOLINK_PROFILE")
     );

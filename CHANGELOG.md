@@ -1,5 +1,9 @@
 # Changelog
 
+Versions of neolink-hub are the upstream version with a `-hub.N` suffix, for
+example `0.6.3-hub.1`. The startup log shows the version and the commit:
+`neolink-hub 0.6.3-hub.1 (abc1234) release`.
+
 Changes in neolink-hub relative to upstream Neolink
 ([QuantumEntangledAndy/neolink](https://github.com/QuantumEntangledAndy/neolink)
 `master` at `6e05e78`, version 0.6.3-rc.3). Newest entries first; each entry
@@ -9,6 +13,11 @@ links to the pull request that made the change.
 
 ### Added
 
+- Version `0.6.3-hub.1`: the crate version carries a `-hub.N` suffix and the
+  startup log reads `neolink-hub <version> (<commit>)`, with the commit taken
+  from the Docker build, GitHub Actions or git. Issue templates point
+  neolink-hub problems to this repository instead of upstream.
+  ([#9](https://github.com/calebdame/neolink-hub/pull/9))
 - Tests: unit tests for the stream hub (GOP cache bounds, late joiners
   starting at the last keyframe without a gap to live frames, stale cache,
   idle stop timing). The idle stop decision moved into a small `IdleStop`
