@@ -1,12 +1,16 @@
 #!/bin/sh
 
-# Allows Ctrl-C, by letting this sh process act as PID 1
-exit_func() {
-    exit 1
-}
-trap exit_func TERM INT
-
 ulimit -n 65535
 
 echo "Running: ${*}"
-"$@"
+# Run the command as a child and forward TERM/INT to it, so that
+# `podman stop` / `docker stop` stops neolink promptly instead of
+# waiting for the timeout and sending SIGKILL.
+"$@" &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null' TERM INT
+wait "$child"
+status=$?
+# wait again in case the first wait was interrupted by the trap
+wait "$child" 2>/dev/null && status=$?
+exit "$status"

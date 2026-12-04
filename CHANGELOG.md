@@ -9,6 +9,10 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Docker: the entrypoint now runs neolink as a child process and forwards
+  `SIGTERM`/`SIGINT` to it, so `docker stop`/`podman stop` stops the container
+  promptly instead of waiting for the stop timeout and sending `SIGKILL`.
+  ([#4](https://github.com/calebdame/neolink-hub/pull/4))
 - RTSP: stop leaking a `GstBufferPool` (and its socket pair) for every distinct
   frame size. Long-running RTSP clients made the process leak hundreds of file
   descriptors and tens of MB of memory per minute until it was killed. Frames
