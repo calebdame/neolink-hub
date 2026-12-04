@@ -55,6 +55,14 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- CPU busy loops: the MQTT last-will task no longer spins forever after a
+  camera reconnect (CPU grew by about a core per reconnect; upstream issues
+  #320, #390; from upstream PR
+  [#432](https://github.com/QuantumEntangledAndy/neolink/pull/432) by Deniz
+  Varılsüha), the camera connection poller no longer spins after its channel
+  closes (from vertoforce/neolink `e4cb31d`), and the push notifier (only in
+  `pushnoti` builds) pauses before restarting (upstream issue #272).
+  ([#11](https://github.com/calebdame/neolink-hub/pull/11))
 - Build: arm64 Docker builds configure jemalloc for 64K pages, so the binary
   no longer aborts with "Unsupported system page size" on 16K-page kernels
   (Raspberry Pi 5, Apple Silicon; upstream issue #261). FreeBSD builds do
