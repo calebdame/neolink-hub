@@ -1,0 +1,30 @@
+configuration:
+  port:
+    name: RTSP port
+    description: Port of the RTSP server. The add-on uses the host network, so this is the port on the Home Assistant host.
+  bind:
+    name: Listen address
+    description: Address the RTSP server listens on. Empty means all interfaces (0.0.0.0); 127.0.0.1 limits it to Home Assistant itself.
+  log_level:
+    name: Log level
+  worker_threads:
+    name: Worker threads
+    description: Async worker threads. 0 uses one per CPU core; 2 is plenty for a few cameras.
+  low_memory:
+    name: Low memory
+    description: Use a single allocator arena. Saves 25 to 80 MB of RAM with no measurable CPU cost.
+  gop_max_frames:
+    name: GOP cache frames
+    description: Frames of the current group of pictures kept per stream so new clients start instantly. 0 disables the cache.
+  gop_max_mib:
+    name: GOP cache size (MiB)
+    description: Size limit of the GOP cache per stream. 0 disables the cache.
+  users:
+    name: RTSP users
+    description: Users allowed to read the streams. Without users the streams need no login.
+  cameras:
+    name: Cameras
+    description: >-
+      One entry per camera: name (used in the RTSP path), username, password,
+      and either address (IP or IP:port, default port 9000) or uid. stream is
+      all (default), both (main and sub), main, sub or none.
