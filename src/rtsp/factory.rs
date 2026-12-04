@@ -18,12 +18,15 @@ use neolink_core::{
         BcMedia, BcMediaIframe, BcMediaInfoV1, BcMediaInfoV2, BcMediaPframe, VideoType,
     },
 };
-use tokio::{sync::mpsc::channel as mpsc, task::JoinHandle};
+use tokio::{
+    sync::mpsc::channel as mpsc,
+    task::{JoinHandle, JoinSet},
+};
 
-use crate::{common::NeoInstance, rtsp::gst::NeoMediaFactory, AnyResult};
+use crate::{common::NeoInstance, config::StreamHubConfig, rtsp::gst::NeoMediaFactory, AnyResult};
 use tokio::sync::broadcast;
 
-use super::hub::{StreamHub, Subscription};
+use super::hub::{HubSettings, StreamHub, Subscription};
 
 /// Key of the per-client teardown flag that is attached to the media bin
 /// so that the `unprepared` signal of the RTSPMedia can stop the feeder.
@@ -177,14 +180,26 @@ enum ClientMsg {
 pub(super) async fn make_factory(
     camera: NeoInstance,
     stream: StreamKind,
+    hub_config: StreamHubConfig,
 ) -> AnyResult<(NeoMediaFactory, JoinHandle<AnyResult<()>>)> {
     let (client_tx, mut client_rx) = mpsc(100);
     // Create the task that creates the pipelines
     let thread = tokio::task::spawn(async move {
         let name = camera.config().await?.borrow().name.clone();
         // One camera stream shared by all clients of this stream, with the
-        // current GOP cached for fast client start up
-        let hub = Arc::new(StreamHub::new());
+        // current GOP cached for fast client start up. When the hub is
+        // disabled every client gets its own camera stream instead.
+        let shared_hub = if hub_config.enabled {
+            let settings = HubSettings::from(&hub_config);
+            log::debug!("{name}::{stream}: Shared stream hub enabled: {settings:?}");
+            Some(Arc::new(StreamHub::new(settings)))
+        } else {
+            log::info!("{name}::{stream}: Stream hub disabled, one camera stream per client");
+            None
+        };
+        // Camera streams of the individual clients when the hub is disabled.
+        // Dropping the set (when this task ends) stops them.
+        let mut client_streams = JoinSet::new();
         // Stream info (bitrate/fps tables) cached between clients
         let mut base_config: Option<(StreamConfig, Instant)> = None;
 
@@ -219,25 +234,53 @@ pub(super) async fn make_factory(
                             // Dropping reply makes this client fail; it can retry
                             continue;
                         };
+                        let subscription = match shared_hub.as_ref() {
+                            Some(hub) => hub.subscribe(),
+                            None => {
+                                // Reap the camera streams of clients that left
+                                while client_streams.try_join_next().is_some() {}
+                                let hub = Arc::new(StreamHub::new(HubSettings::single_client()));
+                                let subscription = hub.subscribe();
+                                let camera = camera.clone();
+                                let name = name.clone();
+                                client_streams.spawn(async move {
+                                    hub.run_session(&camera, stream, &name).await;
+                                });
+                                subscription
+                            }
+                        };
                         let camera = camera.clone();
                         let name = name.clone();
-                        let hub = hub.clone();
                         tokio::task::spawn(
-                            client_main(camera, stream, name, hub, stream_config, element, reply)
-                                .map(move |r| {
-                                    if let Err(e) = r {
-                                        log::debug!("Client setup failed: {e:?}");
-                                    }
-                                }),
+                            client_main(
+                                camera,
+                                stream,
+                                name,
+                                subscription,
+                                stream_config,
+                                element,
+                                reply,
+                            )
+                            .map(move |r| {
+                                if let Err(e) = r {
+                                    log::debug!("Client setup failed: {e:?}");
+                                }
+                            }),
                         );
                     }
                 }
             }
             AnyResult::Ok(())
         };
+        let shared = async {
+            match shared_hub.as_ref() {
+                Some(hub) => hub.run(camera.clone(), stream, name.clone()).await,
+                None => futures::future::pending().await,
+            }
+        };
         tokio::select! {
             v = clients => v,
-            v = hub.run(camera.clone(), stream, name.clone()) => v,
+            v = shared => v,
         }
     });
 
@@ -285,12 +328,13 @@ pub(super) async fn make_factory(
     Ok((factory, thread))
 }
 
-/// Sets up the pipeline of one RTSP client and feeds it from the shared hub
+/// Sets up the pipeline of one RTSP client and feeds it from its hub
+/// subscription
 async fn client_main(
     camera: NeoInstance,
     stream: StreamKind,
     name: String,
-    hub: Arc<StreamHub>,
+    subscription: Subscription,
     mut stream_config: StreamConfig,
     element: Element,
     reply: tokio::sync::oneshot::Sender<Element>,
@@ -298,7 +342,7 @@ async fn client_main(
     clear_bin(&element)?;
     let config = camera.config().await?.borrow().clone();
 
-    let Subscription { gop, learn, mut rx } = hub.subscribe();
+    let Subscription { gop, learn, mut rx } = subscription;
     for media in learn.iter().chain(gop.iter()) {
         stream_config.update_from_media(media);
     }

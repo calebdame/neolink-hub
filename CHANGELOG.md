@@ -9,6 +9,12 @@ links to the pull request that made the change.
 
 ### Added
 
+- Config: `[stream_hub]` and per camera `[cameras.stream_hub]` settings to turn
+  the stream hub off (one camera stream per client, as before), and to set the
+  GOP cache limits (`gop_max_frames`, `gop_max_bytes`) and the idle stop delay
+  (`idle_stop`). Defaults keep the existing behaviour. See
+  [docs/stream-hub.md](docs/stream-hub.md#configuration).
+  ([#7](https://github.com/calebdame/neolink-hub/pull/7))
 - RTSP: a stream hub shares one camera stream per camera and stream kind
   between all RTSP clients, so a client leaving no longer stops the stream for
   the others. The hub caches the current GOP, so a new client gets a keyframe

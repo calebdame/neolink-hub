@@ -3,7 +3,7 @@ use gstreamer::prelude::*;
 use gstreamer_rtsp_server::{prelude::*, RTSPFilterResult};
 use std::collections::HashSet;
 
-use crate::{common::NeoInstance, AnyResult};
+use crate::{common::NeoInstance, config::StreamHubConfig, AnyResult};
 use neolink_core::bc_protocol::StreamKind;
 
 use super::{factory::*, gst::NeoRtspServer};
@@ -15,6 +15,7 @@ pub(crate) async fn stream_main(
     rtsp: &NeoRtspServer,
     users: &HashSet<String>,
     paths: &[String],
+    hub_config: StreamHubConfig,
 ) -> AnyResult<()> {
     let name = camera.config().await?.borrow().name.clone();
     // Create the factory and connect the stream
@@ -22,7 +23,7 @@ pub(crate) async fn stream_main(
         .mount_points()
         .ok_or(anyhow!("RTSP server lacks mount point"))?;
     // Create the factory
-    let (factory, thread) = make_factory(camera, stream).await?;
+    let (factory, thread) = make_factory(camera, stream, hub_config).await?;
 
     factory.add_permitted_roles(users);
 

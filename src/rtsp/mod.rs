@@ -77,7 +77,7 @@ use crate::common::{NeoInstance, NeoReactor};
 use factory::*;
 use stream::*;
 
-use super::config::UserConfig;
+use super::config::{StreamHubConfig, UserConfig};
 pub(crate) use cmdline::Opt;
 use gst::NeoRtspServer;
 
@@ -172,6 +172,7 @@ pub(crate) async fn main(_opt: Opt, reactor: NeoReactor) -> Result<()> {
                             let name = name.clone();
                             set.spawn(async move {
                                 let camera = thread_reactor2.get(&name).await?;
+                                let hub_defaults = thread_reactor2.config().await?.borrow().stream_hub.clone();
                                 tokio::select!(
                                     _ = thread_global_cancel.cancelled() => {
                                         AnyResult::Ok(())
@@ -179,7 +180,7 @@ pub(crate) async fn main(_opt: Opt, reactor: NeoReactor) -> Result<()> {
                                     _ = local_cancel.cancelled() => {
                                         AnyResult::Ok(())
                                     },
-                                    v = camera_main(camera, &thread_rtsp2) => v,
+                                    v = camera_main(camera, &thread_rtsp2, hub_defaults) => v,
                                 )
                             }) ;
                         }
@@ -251,7 +252,11 @@ async fn apply_users(rtsp: &NeoRtspServer, curr_users: &HashSet<UserConfig>) -> 
 /// Top level camera entry point
 ///
 /// It checks which streams are supported and then starts them
-async fn camera_main(camera: NeoInstance, rtsp: &NeoRtspServer) -> Result<()> {
+async fn camera_main(
+    camera: NeoInstance,
+    rtsp: &NeoRtspServer,
+    hub_defaults: StreamHubConfig,
+) -> Result<()> {
     let name = camera.config().await?.borrow().name.clone();
     log::debug!("{name}: Camera Main");
     let later_camera = camera.clone();
@@ -301,10 +306,11 @@ async fn camera_main(camera: NeoInstance, rtsp: &NeoRtspServer) -> Result<()> {
             .collect::<HashSet<_>>();
         let use_splash = camera_config.borrow().use_splash;
         let splash_pattern = camera_config.borrow().splash_pattern.to_string();
+        let hub_config = camera_config.borrow().stream_hub.resolve(&hub_defaults);
 
         // This select is for changes to camera_config.stream
         break tokio::select! {
-            v = camera_config.wait_for(|config| config.stream != prev_stream_config || config.permitted_users != prev_stream_users || config.use_splash != use_splash) => {
+            v = camera_config.wait_for(|config| config.stream != prev_stream_config || config.permitted_users != prev_stream_users || config.use_splash != use_splash || config.stream_hub.resolve(&hub_defaults) != hub_config) => {
                 if let Err(e) = v {
                     AnyResult::Err(e.into())
                 } else {
@@ -364,7 +370,7 @@ async fn camera_main(camera: NeoInstance, rtsp: &NeoRtspServer) -> Result<()> {
                         log::debug!("{}: Preparing at {}", name, paths.join(", "));
 
                         supported_streams_1.wait_for(|ss| ss.contains(&StreamKind::Main)).await?;
-                        stream_main(camera.clone(), StreamKind::Main, rtsp, &permitted_users, &paths).await
+                        stream_main(camera.clone(), StreamKind::Main, rtsp, &permitted_users, &paths, hub_config.clone()).await
                     }, if active_streams.contains(&StreamKind::Main) => v,
                     v = async {
                         let name = camera.config().await?.borrow().name.clone();
@@ -399,7 +405,7 @@ async fn camera_main(camera: NeoInstance, rtsp: &NeoRtspServer) -> Result<()> {
 
                         supported_streams_2.wait_for(|ss| ss.contains(&StreamKind::Sub)).await?;
 
-                        stream_main(camera.clone(), StreamKind::Sub, rtsp, &permitted_users, &paths).await
+                        stream_main(camera.clone(), StreamKind::Sub, rtsp, &permitted_users, &paths, hub_config.clone()).await
                     }, if active_streams.contains(&StreamKind::Sub) => v,
                     v = async {
                         let name = camera.config().await?.borrow().name.clone();
@@ -432,7 +438,7 @@ async fn camera_main(camera: NeoInstance, rtsp: &NeoRtspServer) -> Result<()> {
                         log::debug!("{}: Preparing at {}", name, paths.join(", "));
 
                         supported_streams_3.wait_for(|ss| ss.contains(&StreamKind::Extern)).await?;
-                        stream_main(camera.clone(), StreamKind::Extern, rtsp, &permitted_users, &paths).await
+                        stream_main(camera.clone(), StreamKind::Extern, rtsp, &permitted_users, &paths, hub_config.clone()).await
                     }, if active_streams.contains(&StreamKind::Extern) => v,
                     else => {
                         // all disabled just wait here until config is changed
