@@ -30,7 +30,8 @@ engineered.
   until they were killed, and bounded every per-client queue (see
   [docs/rtsp-clients.md](docs/rtsp-clients.md)).
 - The Docker image stops promptly on `SIGTERM`.
-- Images are published to `ghcr.io/calebdame/neolink-hub`.
+- Images for amd64 and arm64 are published to
+  `ghcr.io/calebdame/neolink-hub`.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list. Everything else (MQTT,
 motion, pause, battery cameras, relay connections, PTZ, ...) behaves as in
@@ -40,8 +41,11 @@ upstream Neolink and is documented below.
 
 ### Docker / Podman (recommended)
 
-Every push to `master` publishes a `linux/amd64` image to the GitHub Container
-Registry, tagged `latest`, `sha-<short commit>` and the crate version.
+Every push to `master` publishes a multi-arch image for `linux/amd64` and
+`linux/arm64` (Raspberry Pi 4/5 and other 64-bit ARM boards running a 64-bit
+OS) to the GitHub Container Registry, tagged `latest`, `sha-<short commit>`
+and the crate version. Docker and Podman pick the right architecture
+automatically.
 
 ```bash
 docker pull ghcr.io/calebdame/neolink-hub:latest
