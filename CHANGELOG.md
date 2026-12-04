@@ -64,6 +64,11 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- RTSP: a client that falls so far behind that it loses frames resumes its
+  video at the next keyframe instead of decoding P-frames that refer to frames
+  it never received (grey or green smears). The idea comes from upstream PR
+  [#427](https://github.com/QuantumEntangledAndy/neolink/pull/427).
+  ([#22](https://github.com/calebdame/neolink-hub/pull/22))
 - RTSP: video and audio timestamps are now 64-bit. The 32-bit microsecond
   counters wrapped every 71.6 minutes, which made clients such as Frigate
   stall or hardware decoders crash about every 72 minutes. Based on upstream
