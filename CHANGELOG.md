@@ -9,6 +9,14 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- RTSP: hardened per-client pipelines against stalls, teardown and camera
+  loss: bounded, leaky `appsrc` queues (about 4 s), feeder threads that stop
+  on media teardown, long flushing or a finalised source even while the
+  camera is silent, timeouts instead of indefinite waits on the RTSP main
+  loop, early clients moved off the placeholder stream once the real stream
+  is up, and no division by zero on a reported frame rate of 0. See
+  [docs/rtsp-clients.md](docs/rtsp-clients.md).
+  ([#5](https://github.com/calebdame/neolink-hub/pull/5))
 - Docker: the entrypoint now runs neolink as a child process and forwards
   `SIGTERM`/`SIGINT` to it, so `docker stop`/`podman stop` stops the container
   promptly instead of waiting for the stop timeout and sending `SIGKILL`.

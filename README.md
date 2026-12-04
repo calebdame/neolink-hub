@@ -26,7 +26,8 @@ engineered.
   each starting (and stopping) their own, and a new client starts from a
   cached keyframe within a fraction of a second.
 - Fixed resource leaks and stalls that made long-running RTSP servers grow
-  until they were killed, and bounded every per-client queue.
+  until they were killed, and bounded every per-client queue (see
+  [docs/rtsp-clients.md](docs/rtsp-clients.md)).
 - The Docker image stops promptly on `SIGTERM`.
 - Images are published to `ghcr.io/calebdame/neolink-hub`.
 
