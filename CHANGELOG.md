@@ -55,6 +55,20 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- RTSP: video and audio timestamps are now 64-bit. The 32-bit microsecond
+  counters wrapped every 71.6 minutes, which made clients such as Frigate
+  stall or hardware decoders crash about every 72 minutes. Based on upstream
+  PR [#398](https://github.com/QuantumEntangledAndy/neolink/pull/398) by
+  joshkautz.
+  ([#10](https://github.com/calebdame/neolink-hub/pull/10))
+- RTSP: video is stamped with the camera's own frame clock instead of
+  1/configured fps, so playback no longer runs slow or drifts when the camera
+  lowers its frame rate (low light, battery cameras). Large or backwards jumps
+  fall back to one frame at the configured rate, and the first live frame
+  after the GOP replay follows it by one real frame interval. Based on
+  upstream PR [#436](https://github.com/QuantumEntangledAndy/neolink/pull/436)
+  by Ryan Drake (upstream issues #333, #378, #209).
+  ([#10](https://github.com/calebdame/neolink-hub/pull/10))
 - Talk: audio is paced by the wall clock instead of waiting for a camera
   acknowledgement per block, so talk no longer falls behind real time (a 60 s
   talk ended 24 s late on a doorbell) and plays without gaps (from upstream PR
