@@ -1,89 +1,105 @@
-# Neolink
+# neolink-hub
 
-![CI](https://github.com/QuantumEntangledAndy/neolink/workflows/CI/badge.svg)
-[![dependency status](https://deps.rs/repo/github/QuantumEntangledAndy/neolink/status.svg)](https://deps.rs/repo/github/QuantumEntangledAndy/neolink)
+[![CI](https://github.com/calebdame/neolink-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/calebdame/neolink-hub/actions/workflows/ci.yml)
+[![Docker](https://github.com/calebdame/neolink-hub/actions/workflows/docker.yml/badge.svg)](https://github.com/calebdame/neolink-hub/pkgs/container/neolink-hub)
+[![Image](https://img.shields.io/badge/image-ghcr.io%2Fcalebdame%2Fneolink--hub-blue)](https://github.com/calebdame/neolink-hub/pkgs/container/neolink-hub)
 
-Neolink is a small program that acts as a proxy between Reolink IP cameras and
-normal RTSP clients.
-Certain cameras, such as the Reolink B800, do not implement ONVIF or RTSP, but
-instead use a proprietary "Baichuan" protocol only compatible with their apps
-and NVRs (any camera that uses "port 9000" will likely be using this protocol).
-Neolink allows you to use NVR software such as Shinobi or Blue Iris to receive
-video from these cameras instead.
-The Reolink NVR is not required, and the cameras are unmodified.
-Your NVR software connects to Neolink, which forwards the video stream from the
-camera.
+neolink-hub is a proxy between Reolink IP cameras and standard RTSP clients.
+It is a fork of [Neolink](#credits) focused on serving each camera to several
+RTSP clients at the same time (an NVR, a MediaMTX or go2rtc relay and the
+occasional phone viewer) and on running for months without leaking memory or
+file descriptors.
 
-The Neolink project is not affiliated with Reolink in any way; everything it
-does has been reverse engineered.
+Many Reolink cameras (battery cameras, the E1 series, the B800 and anything
+else that talks on "port 9000") do not offer RTSP or ONVIF, only the
+proprietary "Baichuan" protocol used by the Reolink apps and NVRs. neolink-hub
+speaks that protocol to the camera and serves the video as RTSP, so NVR software
+such as Frigate, Blue Iris, Shinobi or MediaMTX can record and display it. No
+Reolink NVR is needed and the cameras are not modified.
 
-## This Fork
+This project is not affiliated with Reolink; the protocol support was reverse
+engineered.
 
-This fork is an extension of
-[thirtythreeforty's](https://github.com/thirtythreeforty/neolink) with additional
-features not yet in upstream master.
+## What is different from upstream Neolink
 
-**Major Features**:
+- RTSP clients of the same camera stream share one camera stream instead of
+  each starting (and stopping) their own, and a new client starts from a
+  cached keyframe within a fraction of a second.
+- Fixed resource leaks and stalls that made long-running RTSP servers grow
+  until they were killed, and bounded every per-client queue.
+- The Docker image stops promptly on `SIGTERM`.
+- Images are published to `ghcr.io/calebdame/neolink-hub`.
 
-- MQTT
-- Motion Detection
-- Paused Streams (when no rtsp client or no motion detected)
-- Save a still image to disk
-
-**Minor Features**:
-
-- Improved error messages when missing gstreamer plugins
-- Protocol more closely follows official reolink format
-  - Possibly can handle more simulatenous connections
-- More ways to connect to the camera. Including Relaying through reolink
-  servers
-- Camera battery levels can be displayed in the log
+See [CHANGELOG.md](CHANGELOG.md) for the full list. Everything else (MQTT,
+motion, pause, battery cameras, relay connections, PTZ, ...) behaves as in
+upstream Neolink and is documented below.
 
 ## Installation
 
-Download from the
-[release page](https://github.com/QuantumEntangledAndy/neolink/releases)
+### Docker / Podman (recommended)
 
-Extract the zip
-
-Install the latest [gstreamer](https://gstreamer.freedesktop.org/download/)
-(1.20.5 as of writing this).
-
-- **Windows**: ensure you install `full` when prompted in the MSI options.
-- **Mac**: Install the dpkg version on the official gstreamer website over
-  the brew version
-- **Ubuntu/Debian**: These packages should work
+Every push to `master` publishes a `linux/amd64` image to the GitHub Container
+Registry, tagged `latest`, `sha-<short commit>` and the crate version.
 
 ```bash
-sudo apt install \
-  libgstrtspserver-1.0-0 \
-  libgstreamer1.0-0 \
-  libgstreamer-plugins-bad1.0-0 \
-  gstreamer1.0-x \
-  gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good \
-  gstreamer1.0-plugins-bad \
-  libssl
+docker pull ghcr.io/calebdame/neolink-hub:latest
+
+# Add `-e RUST_LOG=debug` for debug logs.
+#
+# --network host is only needed to find cameras with local broadcasts
+# (UID discovery). If you connect by address, or through the Reolink relay,
+# bridge networking with `-p 8554:8554` works as well.
+docker run --network host \
+  --volume=$PWD/neolink.toml:/etc/neolink.toml:ro \
+  ghcr.io/calebdame/neolink-hub:latest
 ```
 
-- **Windows**: You may also need to
-  [install openssl](https://wiki.openssl.org/index.php/Binaries)
-- **Macos**: You may also need to
-  [install openssl](https://wiki.openssl.org/index.php/Binaries) or
-  `brew install openssl@1.1`
-- **Ubuntu/Debian**: Install the `libssl` package
+#### Environment variables
 
-Make a config file see below.
+There are currently 2 environmental variables available as part of the container:
 
-## Config/Usage
+- `NEO_LINK_MODE`: defaults to `"rtsp"` if not set, other options are "mqtt" or "mqtt-rtsp".
+- `NEO_LINK_PORT`: defaults to `8554`, set this to your required port value.
+
+A Kubernetes example is in [kubernetes/manifest.yaml](kubernetes/manifest.yaml).
+
+### Building from source
+
+neolink-hub is a Rust program that links against GStreamer. On Debian or
+Ubuntu:
+
+```bash
+sudo apt install build-essential pkg-config protobuf-compiler libssl-dev \
+  libglib2.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  libgstrtspserver-1.0-dev \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+# Install Rust from https://rustup.rs if you do not have it, then:
+git clone https://github.com/calebdame/neolink-hub.git
+cd neolink-hub
+cargo build --release
+./target/release/neolink --version
+```
+
+The runtime only needs the GStreamer libraries and the good and bad plugin
+sets; the `-dev` packages are for building. To build the Docker image locally
+instead, run `docker build -t neolink-hub .` in the repository root.
+
+Other platforms (Windows, macOS) build the same way once GStreamer
+(including its development files) and OpenSSL are installed, but they are not
+tested by this fork's CI.
+
+See [docs/unix_setup.md](docs/unix_setup.md) for a step-by-step Linux guide and
+[docs/unix_service.md](docs/unix_service.md) for running it as a systemd
+service.
+
+## Configuration and usage
 
 ### RTSP
 
-To use `neolink` you need a config file.
-
-There's a more complete example
-[here](https://github.com/QuantumEntangledAndy/neolink/blob/master/sample_config.toml),
-but the following should work as a minimal example.
+neolink-hub reads a TOML config file. A complete, commented example is in
+[sample_config.toml](sample_config.toml); a minimal one looks like this:
 
 ```toml
 bind = "0.0.0.0"
@@ -102,15 +118,15 @@ uid = "BCDEF0123456789A"
 address = "192.168.1.10"
 ```
 
-Create a text file called `neolink.toml` in the same folder as the
-neolink binary. With your config options.
-
-When ready start `neolink` with the following command
-using the terminal in the same folder the neolink binary is in.
+Start the RTSP server with:
 
 ```bash
 ./neolink rtsp --config=neolink.toml
 ```
+
+Each camera is then served at `rtsp://<host>:8554/<name>/main` and
+`rtsp://<host>:8554/<name>/sub` (plus the older `mainStream`/`subStream`
+paths).
 
 ### Discovery
 
@@ -477,29 +493,7 @@ sent by the camera on motion or PIR alarms. To disable this you can set
 
 ### Docker
 
-[Docker](https://hub.docker.com/r/quantumentangledandy/neolink) builds are also
-provided in multiple architectures. The latest tag tracks master while each
-branch gets it's own tag.
-
-```bash
-docker pull quantumentangledandy/neolink
-
-# Add `-e "RUST_LOG=debug"` to run with debug logs
-#
-# --network host is only needed if you require to connect
-# via local broadcasts. If you can connect via any other
-# method then normal bridge mode should work fine
-# and you can ommit this option. Not all OSes support
-# network=host, notably macos lacks this option.
-docker run --network host --volume=$PWD/config.toml:/etc/neolink.toml quantumentangledandy/neolink
-```
-
-#### Environmental Variables
-
-There are currently 2 environmental variables available as part of the container:
-
-- `NEO_LINK_MODE`: defaults to `"rtsp"` if not set, other options are "mqtt" or "mqtt-rtsp".
-- `NEO_LINK_PORT`: defaults to `8554`, set this to your required port value.
+See [Docker / Podman](#docker--podman-recommended) above.
 
 ### Image
 
@@ -606,16 +600,23 @@ neolink ptz --config=config.toml CameraName zoom 2.5
 
 With 1.0 being normal and 2.5 being 2.5x zoom
 
-## License
+## License and credits
 
-Neolink is free software, released under the GNU Affero General Public License
-v3.
+neolink-hub is free software, released under the GNU Affero General Public
+License v3 or later (see [LICENSE](LICENSE)). If you make it available to users
+over a network, you must offer them the source code of the version you run.
 
-This means that if you incorporate it into a piece of software available over
-the network, you must offer that software's source code to your users.
+### Credits
 
-## Donations
+neolink-hub is a fork of Neolink and exists because of its authors' work:
 
-If you find this code helpful please consider supporting development.
+- [George Hilliard (thirtythreeforty)](https://github.com/thirtythreeforty/neolink)
+  created Neolink and the original reverse engineering of the Baichuan
+  protocol.
+- [Andrew King (QuantumEntangledAndy)](https://github.com/QuantumEntangledAndy/neolink)
+  continued it, adding MQTT, motion detection, paused streams, battery camera
+  and relay support, PTZ and much more. This fork is based on that project.
+- Everyone who contributed to either project.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/G2G5HOYIZ)
+Report problems with neolink-hub in this repository's issue tracker, not
+upstream.

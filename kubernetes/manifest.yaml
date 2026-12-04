@@ -23,7 +23,7 @@ spec:
     spec:
       containers:
       - name: neolink
-        image: quantumentangledandy/neolink
+        image: ghcr.io/calebdame/neolink-hub:latest
         ports:
           - containerPort: 8554
         command: ["/bin/sh", "-c"]
