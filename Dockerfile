@@ -24,6 +24,9 @@ COPY . /usr/local/src/neolink
 # docker to see if it will build from scratch
 # so if it is failing please make a PR
 #
+# arm64 kernels use 4K, 16K (Raspberry Pi 5, Apple Silicon) or 64K pages,
+# so on arm64 jemalloc is built for 64K pages, which works on all of them.
+#
 # hadolint ignore=DL3008
 RUN  echo "TARGETPLATFORM: ${TARGETPLATFORM}"; \
   if [ -f "${TARGETPLATFORM}/neolink" ]; then \
@@ -45,6 +48,9 @@ RUN  echo "TARGETPLATFORM: ${TARGETPLATFORM}"; \
           protobuf-compiler \
           libglib2.0-dev && \
         apt-get clean -y && rm -rf /var/lib/apt/lists/* ; \
+    if [ "${TARGETPLATFORM}" = "linux/arm64" ] || [ "$(uname -m)" = "aarch64" ]; then \
+      export JEMALLOC_SYS_WITH_LG_PAGE=16; \
+    fi; \
     cargo build --release; \
   fi
 
