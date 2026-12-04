@@ -159,6 +159,9 @@ Start the RTSP server with:
 ./neolink rtsp --config=neolink.toml
 ```
 
+Set `audio = false` in a `[[cameras]]` entry to serve video-only streams for
+that camera, e.g. for NVRs that reject its audio codec.
+
 The stream hub that shares camera streams between clients can be tuned or
 turned off with a `[stream_hub]` table (globally or per camera); see
 [docs/stream-hub.md](docs/stream-hub.md#configuration) and the sample config.

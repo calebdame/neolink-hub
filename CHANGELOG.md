@@ -13,6 +13,12 @@ links to the pull request that made the change.
 
 ### Added
 
+- Config: per camera `audio = false` serves video-only RTSP streams (less CPU;
+  for NVRs such as XProtect that reject the audio codec, upstream issue #302).
+  Based on upstream PR
+  [#394](https://github.com/QuantumEntangledAndy/neolink/pull/394) by Gabriel
+  Garcia.
+  ([#23](https://github.com/calebdame/neolink-hub/pull/23))
 - Home Assistant add-on (`ha-addon/neolink-hub`, repository
   `https://github.com/calebdame/neolink-hub`) for aarch64 and amd64. It runs
   the published image; the entrypoint turns the add-on options (cameras, RTSP

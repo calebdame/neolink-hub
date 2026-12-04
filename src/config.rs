@@ -291,6 +291,11 @@ pub(crate) struct CameraConfig {
     #[serde(default = "default_false", alias = "idle", alias = "idle_disc")]
     pub(crate) idle_disconnect: bool,
 
+    /// Serve the camera's audio over RTSP. When false the RTSP streams are
+    /// video only.
+    #[serde(default = "default_true", alias = "enable_audio")]
+    pub(crate) audio: bool,
+
     /// Per camera overrides of the global `[stream_hub]` settings
     #[validate(nested)]
     #[serde(default)]
@@ -793,6 +798,16 @@ idle_stop = 0.5
         assert_eq!(port_override(Some(" 8600 ")).unwrap(), Some(8600));
         assert!(port_override(Some("http")).is_err());
         assert!(port_override(Some("70000")).is_err());
+    }
+
+    #[test]
+    fn audio_is_on_by_default_and_can_be_turned_off() {
+        let config: Config = toml::from_str(CAMERA).unwrap();
+        assert!(config.cameras[0].audio);
+        let config: Config = toml::from_str(&format!("{CAMERA}audio = false\n")).unwrap();
+        assert!(!config.cameras[0].audio);
+        let config: Config = toml::from_str(&format!("{CAMERA}enable_audio = false\n")).unwrap();
+        assert!(!config.cameras[0].audio);
     }
 
     #[test]
