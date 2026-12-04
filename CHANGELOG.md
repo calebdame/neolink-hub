@@ -144,7 +144,7 @@ links to the pull request that made the change.
   UDP), audio, the splash screen, `image` and `talk` work as before. The
   `dnsutils` package (`dig`, `nslookup`) is no longer included; `getent hosts`
   and `ping` still are, and the README shows how to extend the image.
-  ([#PR](https://github.com/calebdame/neolink-hub/pull/PR))
+  ([#19](https://github.com/calebdame/neolink-hub/pull/19))
 
 - Docs: rewrote the README for neolink-hub (installation from the GHCR image
   or from source, credits to the Neolink authors), pointed the guides in
