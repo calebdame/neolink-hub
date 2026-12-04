@@ -45,6 +45,16 @@ links to the pull request that made the change.
 
 ### Fixed
 
+- Build: arm64 Docker builds configure jemalloc for 64K pages, so the binary
+  no longer aborts with "Unsupported system page size" on 16K-page kernels
+  (Raspberry Pi 5, Apple Silicon; upstream issue #261). FreeBSD builds do
+  not link jemalloc (from upstream PR
+  [#337](https://github.com/QuantumEntangledAndy/neolink/pull/337) by
+  Matthias Petermann). The Wireshark dissector works on current Wireshark,
+  which has no `bit32` library (from upstream PR
+  [#389](https://github.com/QuantumEntangledAndy/neolink/pull/389) by
+  Maaggs, issue #388).
+  ([#17](https://github.com/calebdame/neolink-hub/pull/17))
 - RTSP: hardened per-client pipelines against stalls, teardown and camera
   loss: bounded, leaky `appsrc` queues (about 4 s), feeder threads that stop
   on media teardown, long flushing or a finalised source even while the
