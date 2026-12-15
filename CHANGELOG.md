@@ -74,6 +74,14 @@ links to the pull request that made the change.
 
 ### Added
 
+- Config: per camera `wake_delay` sets how long neolink waits, twice, after
+  login while a battery camera wakes up (default 2000 ms, as before).
+  `wake_delay = 0` brings cameras that are always on back about 4 seconds
+  sooner after a reconnect. It is also an option of the Home Assistant add-on.
+  From upstream PR
+  [#441](https://github.com/QuantumEntangledAndy/neolink/pull/441) by
+  CedricP-Git.
+  ([#31](https://github.com/calebdame/neolink-hub/pull/31))
 - Home Assistant add-on: per camera `audio` option (video-only streams).
   ([#24](https://github.com/calebdame/neolink-hub/pull/24))
 - Config: per camera `audio = false` serves video-only RTSP streams (less CPU;

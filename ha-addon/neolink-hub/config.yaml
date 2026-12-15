@@ -41,4 +41,5 @@ schema:
       uid: str?
       stream: list(all|both|main|sub|none)?
       audio: bool?
+      wake_delay: int(0,30000)?
       enabled: bool?

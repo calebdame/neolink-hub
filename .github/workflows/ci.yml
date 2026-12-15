@@ -99,9 +99,9 @@ jobs:
            "low_memory": true, "gop_max_frames": 600, "gop_max_mib": 16,
            "users": [{"name": "ha", "password": "p\"w\\d"}],
            "cameras": [{"name": "cam", "username": "admin", "password": "x",
-                        "address": "192.168.1.2", "stream": "sub"},
+                        "address": "192.168.1.2", "stream": "sub", "wake_delay": 0},
                        {"name": "cam2", "username": "admin", "password": "y",
                         "uid": "ABCDEF", "enabled": false, "audio": false}]}
           JSON
           sh docker/ha-addon-config.sh /tmp/options.json /tmp/neolink.toml
-          python3 -c 'import sys, tomllib; c = tomllib.load(open("/tmp/neolink.toml", "rb")); assert c["users"][0]["pass"] == "p\"w\\d", c; assert c["cameras"][0]["stream"] == "sub"; assert c["cameras"][1]["enabled"] is False; assert c["cameras"][1]["audio"] is False; assert "audio" not in c["cameras"][0]; print(c["stream_hub"])'
+          python3 -c 'import sys, tomllib; c = tomllib.load(open("/tmp/neolink.toml", "rb")); assert c["users"][0]["pass"] == "p\"w\\d", c; assert c["cameras"][0]["stream"] == "sub"; assert c["cameras"][1]["enabled"] is False; assert c["cameras"][1]["audio"] is False; assert "audio" not in c["cameras"][0]; assert c["cameras"][0]["wake_delay"] == 0; assert "wake_delay" not in c["cameras"][1]; print(c["stream_hub"])'

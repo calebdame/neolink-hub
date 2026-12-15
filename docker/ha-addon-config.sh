@@ -36,6 +36,7 @@ jq -r '
     kv("uid"; .uid),
     kv("stream"; .stream),
     (if .audio == false then "audio = false" else empty end),
+    (if .wake_delay == null then empty else "wake_delay = \(.wake_delay)" end),
     (if .enabled == false then "enabled = false" else empty end),
     "")
 ' "$options" > "$out"

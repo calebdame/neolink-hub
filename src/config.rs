@@ -253,6 +253,17 @@ pub(crate) struct CameraConfig {
     pub(crate) update_time: bool,
 
     #[validate(range(
+        max = 30000,
+        message = "Invalid wake delay (it's in ms)",
+        code = "wake_delay"
+    ))]
+    /// Delay in ms applied twice after login (before and after the camera time check),
+    /// because some calls error while a battery camera is still waking up.
+    /// Always-on cameras (wired/PoE or mains powered) can set this to 0.
+    #[serde(default = "default_2000", alias = "wake_delay_ms")]
+    pub(crate) wake_delay: u64,
+
+    #[validate(range(
         min = 1,
         max = 15000,
         message = "Invalid buffer duration (it's in ms)",
@@ -836,6 +847,17 @@ stall_timeout = 0
         assert!(!config.cameras[0].audio);
         let config: Config = toml::from_str(&format!("{CAMERA}enable_audio = false\n")).unwrap();
         assert!(!config.cameras[0].audio);
+    }
+
+    #[test]
+    fn wake_delay_defaults_to_two_seconds_and_is_limited() {
+        let parse =
+            |options: &str| -> Config { toml::from_str(&format!("{CAMERA}{options}")).unwrap() };
+        assert_eq!(parse("").cameras[0].wake_delay, 2000);
+        let config = parse("wake_delay = 0\n");
+        config.validate().unwrap();
+        assert_eq!(config.cameras[0].wake_delay, 0);
+        assert!(parse("wake_delay = 30001\n").validate().is_err());
     }
 
     #[test]
