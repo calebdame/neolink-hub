@@ -73,6 +73,11 @@ address = "192.168.1.187:9000"
 # video-only streams (less CPU, and for NVRs that reject the audio codec).
 # audio = true
 
+# After login neolink waits this many milliseconds, twice, because some calls
+# fail while a battery camera is still waking up. Cameras that are always on
+# (wired or mains powered) can use 0 to start about 4 seconds sooner.
+# wake_delay = 2000
+
 # By default "both" "mainStream" and "subStream" are connected
 # If your device has user connection limits try a single stream instead.
 # stream = "mainStream"

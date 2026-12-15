@@ -68,6 +68,9 @@ cameras:
     small devices.
   - **audio** (optional): `false` serves video-only streams, which saves
     the audio decoding neolink does for every client.
+  - **wake_delay** (optional): milliseconds to wait, twice, after connecting
+    while the camera wakes up. The default is 2000. `0` starts the video about
+    4 seconds sooner, for cameras that are always on (not battery cameras).
   - **enabled** (optional): `false` keeps the entry without connecting.
 
 The add-on writes these options to `neolink.toml` at every start. Settings

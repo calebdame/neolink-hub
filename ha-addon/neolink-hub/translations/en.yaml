@@ -28,4 +28,5 @@ configuration:
       One entry per camera: name (used in the RTSP path), username, password,
       and either address (IP or IP:port, default port 9000) or uid. stream is
       all (default), both (main and sub), main, sub or none. audio: false
-      serves video only.
+      serves video only. wake_delay: 0 connects faster, for cameras that are
+      always on.
