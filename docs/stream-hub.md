@@ -61,6 +61,15 @@ When the last client leaves, the hub keeps the camera stream running for
 After that it stops the camera stream and clears the cache. The next client
 starts it again, which takes as long as a cold start.
 
+## Stalled streams
+
+Some cameras accept the stream start but send no frames when the stream is
+started right after a reconnect (seen on a Reolink E1). If clients are waiting
+and the connected camera has sent no frame for 10 seconds, the hub stops the
+camera stream and starts it again. The timeout doubles, up to 80 seconds,
+while restarts bring no frames. The check does not run while the camera is
+offline, or for cameras that pause without motion (`pause.on_motion`).
+
 ## Configuration
 
 The hub is on by default. Its settings go in a global `[stream_hub]` table and
@@ -73,6 +82,7 @@ for a camera fall back to the global table, then to the defaults below.
 | `gop_max_frames` | `600`      | GOP cache limit in frames. `0` disables the cache (clients wait for the next keyframe).      |
 | `gop_max_bytes`  | `16777216` | GOP cache limit in bytes of frame payload. `0` disables the cache.                          |
 | `idle_stop`      | `30`       | Seconds to keep the camera stream running after the last client left (fractions allowed). |
+| `stall_timeout`  | `10`       | Seconds without a frame before a stalled camera stream is restarted. `0` never restarts it.  |
 
 ```toml
 # Defaults for every camera (must come before the [[cameras]] entries)

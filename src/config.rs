@@ -338,6 +338,17 @@ pub(crate) struct StreamHubConfig {
     ))]
     #[serde(default = "default_idle_stop")]
     pub(crate) idle_stop: f64,
+
+    /// Restart the camera stream when a connected camera sends no frames to
+    /// waiting clients for this many seconds (0 disables the check)
+    #[validate(range(
+        min = 0.0,
+        max = 86400.0,
+        message = "Invalid stall_timeout",
+        code = "stall_timeout"
+    ))]
+    #[serde(default = "default_stall_timeout")]
+    pub(crate) stall_timeout: f64,
 }
 
 impl Default for StreamHubConfig {
@@ -347,6 +358,7 @@ impl Default for StreamHubConfig {
             gop_max_frames: default_gop_max_frames(),
             gop_max_bytes: default_gop_max_bytes(),
             idle_stop: default_idle_stop(),
+            stall_timeout: default_stall_timeout(),
         }
     }
 }
@@ -361,6 +373,10 @@ fn default_gop_max_bytes() -> usize {
 
 fn default_idle_stop() -> f64 {
     30.0
+}
+
+fn default_stall_timeout() -> f64 {
+    10.0
 }
 
 /// Per camera `[cameras.stream_hub]` table. Unset values fall back to the
@@ -390,6 +406,14 @@ pub(crate) struct StreamHubOverride {
         code = "idle_stop"
     ))]
     pub(crate) idle_stop: Option<f64>,
+
+    #[validate(range(
+        min = 0.0,
+        max = 86400.0,
+        message = "Invalid stall_timeout",
+        code = "stall_timeout"
+    ))]
+    pub(crate) stall_timeout: Option<f64>,
 }
 
 impl StreamHubOverride {
@@ -400,6 +424,7 @@ impl StreamHubOverride {
             gop_max_frames: self.gop_max_frames.unwrap_or(global.gop_max_frames),
             gop_max_bytes: self.gop_max_bytes.unwrap_or(global.gop_max_bytes),
             idle_stop: self.idle_stop.unwrap_or(global.idle_stop),
+            stall_timeout: self.stall_timeout.unwrap_or(global.stall_timeout),
         }
     }
 }
@@ -738,6 +763,7 @@ address = "192.168.1.10"
         assert_eq!(resolved.gop_max_frames, 600);
         assert_eq!(resolved.gop_max_bytes, 16 * 1024 * 1024);
         assert_eq!(resolved.idle_stop, 30.0);
+        assert_eq!(resolved.stall_timeout, 10.0);
     }
 
     #[test]
@@ -751,6 +777,7 @@ idle_stop = 10
 [cameras.stream_hub]
 enabled = false
 idle_stop = 0.5
+stall_timeout = 0
 "#
         );
         let config: Config = toml::from_str(&toml).unwrap();
@@ -760,6 +787,7 @@ idle_stop = 0.5
         assert_eq!(resolved.gop_max_frames, 300);
         assert_eq!(resolved.gop_max_bytes, 16 * 1024 * 1024);
         assert_eq!(resolved.idle_stop, 0.5);
+        assert_eq!(resolved.stall_timeout, 0.0);
     }
 
     #[test]

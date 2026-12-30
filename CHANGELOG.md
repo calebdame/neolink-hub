@@ -11,6 +11,17 @@ links to the pull request that made the change.
 
 ## Unreleased
 
+### Fixed
+
+- RTSP: a camera stream that is connected but sends no frames is restarted
+  after 10 seconds (`stall_timeout` in `[stream_hub]`). Before, a stream that
+  stalled after a camera reconnect stayed dead until every client had been
+  gone for `idle_stop` seconds, which took minutes when clients kept retrying.
+  ([#25](https://github.com/calebdame/neolink-hub/pull/25))
+- RTSP: stopping a stalled or offline camera stream now ends it at once
+  instead of at its next frame, so it no longer competes with its replacement.
+  ([#25](https://github.com/calebdame/neolink-hub/pull/25))
+
 ### Added
 
 - Home Assistant add-on: per camera `audio` option (video-only streams).
