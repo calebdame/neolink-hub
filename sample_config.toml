@@ -48,6 +48,7 @@ bind = "0.0.0.0"
 # gop_max_frames = 600        # GOP cache limit in frames (0 disables the cache)
 # gop_max_bytes = 16777216    # GOP cache limit in bytes (0 disables the cache)
 # idle_stop = 30              # seconds to keep streaming after the last client left
+# stall_timeout = 10          # restart a stream without frames after this many seconds (0: never)
 
 
 [[cameras]]

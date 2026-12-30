@@ -180,21 +180,27 @@ impl NeoInstance {
         let config = self.config().await?.borrow().clone();
         let strict = config.strict;
         let thread_camera = self.clone();
+        let receiver = media_tx.clone();
         tokio::task::spawn(
             tokio::task::spawn(async move {
-                thread_camera
-                    .run_task(move |cam| {
-                        let media_tx = media_tx.clone();
-                        Box::pin(async move {
-                            let mut media_stream = cam.start_video(stream, 0, strict).await?;
-                            log::trace!("Camera started");
-                            while let Ok(media) = media_stream.get_data().await? {
-                                media_tx.send(media).await?;
-                            }
-                            AnyResult::Ok(())
-                        })
+                let streaming = thread_camera.run_task(move |cam| {
+                    let media_tx = media_tx.clone();
+                    Box::pin(async move {
+                        let mut media_stream = cam.start_video(stream, 0, strict).await?;
+                        log::trace!("Camera started");
+                        while let Ok(media) = media_stream.get_data().await? {
+                            media_tx.send(media).await?;
+                        }
+                        AnyResult::Ok(())
                     })
-                    .await
+                });
+                // Stop as soon as the receiver is gone. Waiting for the next
+                // send to fail would keep a stalled or offline stream alive,
+                // and it would then compete with the stream that replaced it.
+                tokio::select! {
+                    res = streaming => res,
+                    _ = receiver.closed() => Ok(()),
+                }
             })
             .and_then(|res| async move {
                 log::debug!("Camera finished streaming: {res:?}");

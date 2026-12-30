@@ -2,7 +2,10 @@
 //! keeps the current GOP (last keyframe and everything after it) so that a
 //! new client can start decoding immediately instead of waiting for a fresh
 //! camera stream and the next keyframe.
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Mutex, Weak,
+};
 use std::time::{Duration, Instant};
 
 use neolink_core::{bc_protocol::StreamKind, bcmedia::model::BcMedia};
@@ -14,6 +17,8 @@ use crate::{common::NeoInstance, config::StreamHubConfig, AnyResult};
 const BROADCAST_CAPACITY: usize = 512;
 /// Cached frames older than this are not replayed (camera stalled/offline).
 const STALE_AFTER: Duration = Duration::from_secs(3);
+/// The stall timeout doubles at most this often while restarts do not help
+const STALL_MAX_DOUBLINGS: u32 = 3;
 
 /// Runtime settings of a hub (see `StreamHubConfig`)
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +31,9 @@ pub(super) struct HubSettings {
     /// Keep the camera stream running this long after the last client left,
     /// so a quick reconnect (or a new client) does not have to restart it.
     pub(super) idle_stop: Duration,
+    /// Restart the camera stream when there are clients but the connected
+    /// camera has sent no frame for this long. Zero disables the check.
+    pub(super) stall_timeout: Duration,
 }
 
 impl Default for HubSettings {
@@ -40,6 +48,8 @@ impl From<&StreamHubConfig> for HubSettings {
             gop_max_frames: config.gop_max_frames,
             gop_max_bytes: config.gop_max_bytes,
             idle_stop: Duration::try_from_secs_f64(config.idle_stop).unwrap_or(Duration::ZERO),
+            stall_timeout: Duration::try_from_secs_f64(config.stall_timeout)
+                .unwrap_or(Duration::ZERO),
         }
     }
 }
@@ -52,6 +62,7 @@ impl HubSettings {
             gop_max_frames: 0,
             gop_max_bytes: 0,
             idle_stop: Duration::ZERO,
+            stall_timeout: Duration::ZERO,
         }
     }
 
@@ -168,11 +179,48 @@ impl IdleStop {
     }
 }
 
+/// Detects a camera that is connected but stopped sending frames, which some
+/// cameras do when a stream is started right after a reconnect
+#[derive(Debug)]
+struct StallWatch {
+    /// `None` when the check is off
+    timeout: Option<Duration>,
+    /// Last sign of life: a frame, a new connection or the session start
+    since: Instant,
+}
+
+impl StallWatch {
+    /// `restarts` is the number of restarts in a row that brought no frame.
+    /// Each doubles the timeout so that a slow camera still gets to start.
+    fn new(timeout: Duration, restarts: u32, now: Instant) -> Self {
+        Self {
+            timeout: (!timeout.is_zero())
+                .then(|| timeout.saturating_mul(1 << restarts.min(STALL_MAX_DOUBLINGS))),
+            since: now,
+        }
+    }
+
+    /// Start counting again
+    fn reset(&mut self, now: Instant) {
+        self.since = now;
+    }
+
+    /// True if clients are waiting on a stream that stopped sending frames
+    fn is_stalled(&self, clients: usize, now: Instant) -> bool {
+        clients > 0
+            && self
+                .timeout
+                .is_some_and(|t| now.saturating_duration_since(self.since) >= t)
+    }
+}
+
 pub(super) struct StreamHub {
     tx: broadcast::Sender<BcMedia>,
     state: Mutex<State>,
     wake: Notify,
     settings: HubSettings,
+    /// Stall restarts in a row that brought no frame
+    stall_restarts: AtomicU32,
 }
 
 fn payload_len(media: &BcMedia) -> usize {
@@ -193,6 +241,7 @@ impl StreamHub {
             state: Default::default(),
             wake: Notify::new(),
             settings,
+            stall_restarts: AtomicU32::new(0),
         }
     }
 
@@ -235,8 +284,8 @@ impl StreamHub {
     }
 
     /// Runs the camera stream once: until no client is left for the idle
-    /// stop delay or the camera stream ends. Returns false if the camera
-    /// stream could not be started.
+    /// stop delay, the camera stream ends or it stalls. Returns false if the
+    /// camera stream could not be started.
     pub(super) async fn run_session(
         &self,
         camera: &NeoInstance,
@@ -252,9 +301,29 @@ impl StreamHub {
             }
         };
         let mut idle = IdleStop::new(self.settings.idle_stop);
+        // A stream that pauses without motion may be silent for hours
+        let may_pause = match camera.config().await {
+            Ok(config) => config.borrow().pause.on_motion,
+            Err(_) => false,
+        };
+        let mut stall = StallWatch::new(
+            if may_pause {
+                Duration::ZERO
+            } else {
+                self.settings.stall_timeout
+            },
+            self.stall_restarts.load(Ordering::Relaxed),
+            Instant::now(),
+        );
+        let connection = camera.camera();
+        let mut last_connection = connection.borrow().clone();
         loop {
             match tokio::time::timeout(Duration::from_secs(1), media_rx.recv()).await {
-                Ok(Some(media)) => self.push(media),
+                Ok(Some(media)) => {
+                    self.push(media);
+                    self.stall_restarts.store(0, Ordering::Relaxed);
+                    stall.reset(Instant::now());
+                }
                 Ok(None) => {
                     log::info!("{name}::{stream}: Camera stream ended");
                     break;
@@ -263,6 +332,19 @@ impl StreamHub {
             }
             if idle.should_stop(self.tx.receiver_count(), Instant::now()) {
                 log::info!("{name}::{stream}: No clients, stopping camera stream");
+                break;
+            }
+            // Only a connected camera can stall: an offline one is left to the
+            // reconnect, and gets the full timeout once it is back
+            let current = connection.borrow().clone();
+            if current.strong_count() == 0 || !Weak::ptr_eq(&current, &last_connection) {
+                stall.reset(Instant::now());
+                last_connection = current;
+            } else if stall.is_stalled(self.tx.receiver_count(), Instant::now()) {
+                log::warn!(
+                    "{name}::{stream}: Camera is connected but sends no frames, restarting the camera stream"
+                );
+                self.stall_restarts.fetch_add(1, Ordering::Relaxed);
                 break;
             }
         }
@@ -340,6 +422,7 @@ mod tests {
             gop_max_frames: frames,
             gop_max_bytes: bytes,
             idle_stop: Duration::from_secs(30),
+            stall_timeout: Duration::from_secs(10),
         }
     }
 
@@ -560,17 +643,51 @@ mod tests {
     }
 
     #[test]
+    fn stall_needs_clients_and_the_full_timeout() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut stall = StallWatch::new(Duration::from_secs(10), 0, at(0));
+
+        assert!(!stall.is_stalled(1, at(9)));
+        assert!(stall.is_stalled(1, at(10)));
+        assert!(!stall.is_stalled(0, at(60)), "nobody is waiting");
+        // A frame or a new connection starts the count again
+        stall.reset(at(60));
+        assert!(!stall.is_stalled(1, at(69)));
+        assert!(stall.is_stalled(1, at(70)));
+    }
+
+    #[test]
+    fn stall_timeout_backs_off_while_restarts_do_not_help() {
+        let now = Instant::now();
+        for (restarts, secs) in [(0, 10), (1, 20), (2, 40), (3, 80), (50, 80)] {
+            let stall = StallWatch::new(Duration::from_secs(10), restarts, now);
+            assert!(!stall.is_stalled(1, now + Duration::from_secs(secs - 1)));
+            assert!(stall.is_stalled(1, now + Duration::from_secs(secs)));
+        }
+    }
+
+    #[test]
+    fn zero_stall_timeout_turns_the_check_off() {
+        let now = Instant::now();
+        let stall = StallWatch::new(Duration::ZERO, 0, now);
+        assert!(!stall.is_stalled(1, now + Duration::from_secs(86400)));
+    }
+
+    #[test]
     fn settings_from_config() {
         let config = StreamHubConfig {
             enabled: true,
             gop_max_frames: 10,
             gop_max_bytes: 2048,
             idle_stop: 1.5,
+            stall_timeout: 2.5,
         };
         let settings = HubSettings::from(&config);
         assert_eq!(settings.gop_max_frames, 10);
         assert_eq!(settings.gop_max_bytes, 2048);
         assert_eq!(settings.idle_stop, Duration::from_millis(1500));
+        assert_eq!(settings.stall_timeout, Duration::from_millis(2500));
         assert_eq!(
             HubSettings::default().idle_stop,
             Duration::from_secs(30),

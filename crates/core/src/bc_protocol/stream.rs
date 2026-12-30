@@ -190,16 +190,18 @@ impl BcCamera {
 
             sub_video.send(start_video).await?;
 
-            let msg = sub_video.recv().await?;
-            if let BcMeta {
-                response_code: 200, ..
-            } = msg.meta
-            {
-            } else {
-                return Err(Error::UnintelligibleReply {
-                    reply: std::sync::Arc::new(Box::new(msg)),
-                    why: "The camera did not accept the stream start command.",
-                });
+            // Cancellable, so that a camera that never replies still gets the stop
+            let reply = tokio::select! {
+                _ = abort_handle_thread.cancelled() => None,
+                msg = sub_video.recv() => Some(msg?),
+            };
+            if let Some(msg) = reply {
+                if msg.meta.response_code != 200 {
+                    return Err(Error::UnintelligibleReply {
+                        reply: std::sync::Arc::new(Box::new(msg)),
+                        why: "The camera did not accept the stream start command.",
+                    });
+                }
             }
 
             {
