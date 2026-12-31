@@ -102,6 +102,9 @@ from other machines.
 
 ## Notes
 
+- Turn on **Watchdog** on the add-on's Info tab to have Home Assistant restart
+  the add-on if neolink freezes. A camera that is offline does not count as
+  that.
 - A Reolink camera serves a limited number of simultaneous streams. Neolink
   Hub opens one camera stream per stream kind however many RTSP clients read
   it, but another program (or a second Neolink) also streaming from the same

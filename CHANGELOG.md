@@ -74,6 +74,17 @@ links to the pull request that made the change.
 
 ### Added
 
+- `neolink healthcheck` tells whether a running neolink still works: it exits
+  with 1 if neolink itself, the RTSP server or the part that handles a camera
+  stopped answering. The Docker image runs it as its `HEALTHCHECK`, which the
+  watchdog of the Home Assistant add-on uses, and the Kubernetes example as its
+  liveness probe. A camera that is offline is not a failure. The command, its
+  heartbeat files and its options are from upstream PR
+  [#426](https://github.com/QuantumEntangledAndy/neolink/pull/426) by
+  evilgeniuslab, and what it checks is from victorpicaud/neolink
+  [`ac7717f`](https://github.com/victorpicaud/neolink/commit/ac7717f20a4b79ac2a03afbc8497d37a50b9b5f3)
+  by victorpicaud. See [Healthcheck](README.md#healthcheck).
+  ([#32](https://github.com/calebdame/neolink-hub/pull/32))
 - Config: per camera `wake_delay` sets how long neolink waits, twice, after
   login while a battery camera wakes up (default 2000 ms, as before).
   `wake_delay = 0` brings cameras that are always on back about 4 seconds

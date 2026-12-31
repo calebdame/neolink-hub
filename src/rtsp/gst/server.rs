@@ -4,7 +4,7 @@
 //! expect issues
 
 use super::AnyResult;
-use crate::config::*;
+use crate::{config::*, healthcheck::Heartbeat};
 
 use anyhow::Context;
 use gstreamer::glib::{self, object_subclass, MainLoop, Object};
@@ -94,6 +94,14 @@ impl NeoRtspServer {
             .with_context(|| "Timeout waiting to lock Server threads")?
             .spawn(async move { handle.await? });
 
+        // Beats for the healthcheck while the main loop runs: when it froze,
+        // so did every client
+        let heartbeat = Heartbeat::new("rtsp", "the RTSP server");
+        let beating = glib::timeout_add_seconds(1, move || {
+            heartbeat.beat();
+            glib::ControlFlow::Continue
+        });
+
         let clean_up_server = server.clone();
         let handle = tokio::task::spawn_blocking(move || {
             while !main_loop_cancel.is_cancelled() {
@@ -115,6 +123,7 @@ impl NeoRtspServer {
                 }
                 std::thread::sleep(Duration::from_secs(5));
             }
+            beating.remove();
             AnyResult::Ok(())
         });
         timeout(Duration::from_secs(5), self.imp().threads.write())

@@ -150,6 +150,13 @@ RUN ldconfig && \
 # config file, so a default would hide the configured port.
 ENV NEO_LINK_MODE="rtsp"
 
+# Heartbeats of the parts of neolink, read by `neolink healthcheck`. In memory,
+# as they are written every second.
+ENV NEOLINK_HEALTH_DIR=/dev/shm/neolink-health
+# Whether neolink still works. A camera that is offline is not a failure.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=5s --retries=3 \
+  CMD ["/usr/local/bin/neolink", "healthcheck"]
+
 CMD /usr/local/bin/neolink "${NEO_LINK_MODE}" --config /etc/neolink.toml
 ENTRYPOINT ["/entrypoint.sh"]
 EXPOSE 8554

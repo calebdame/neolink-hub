@@ -62,13 +62,15 @@ docker run --network host \
 
 #### Environment variables
 
-The container reads two environment variables:
+The container reads these environment variables:
 
 - `NEO_LINK_MODE`: the command to run, `rtsp` (default), `mqtt` or
   `mqtt-rtsp`.
 - `NEO_LINK_PORT`: the RTSP port. When set it overrides `bind_port` from the
   config file (also outside the container); when unset, `bind_port` is used
   (default 8554).
+- `NEOLINK_HEALTH_DIR`: where the [health check](#healthcheck) keeps its
+  files, by default in the container's memory.
 
 A Kubernetes example is in [kubernetes/manifest.yaml](kubernetes/manifest.yaml).
 
@@ -554,6 +556,32 @@ sent by the camera on motion or PIR alarms. To disable this you can set
 `push_notifications = false` in the `[[cameras]]` config~
 
 [Google removed the apis we were using for push notifications]
+
+### Healthcheck
+
+`neolink healthcheck` tells whether a running neolink still works. It exits
+with 0 if it does, and with 1 if part of it froze, with the name of that part.
+
+```bash
+neolink healthcheck                       # everything
+neolink healthcheck --timeout=30 Camera01 # one camera, besides neolink itself
+```
+
+While neolink serves, three things refresh a small file every second as long
+as they answer: neolink itself, the RTSP server, and the part that handles each
+camera. The command only reads these files, so it opens no stream and needs no
+config file. The files are in `neolink-health` in the system's temporary
+directory, or in `NEOLINK_HEALTH_DIR`, which must then be the same for both.
+Set it to a different directory for each neolink if several run on one machine
+outside containers.
+
+A camera that is offline, asleep or paused is healthy, because a restart of
+neolink would not bring it back. A stream that stops sending frames is
+restarted by neolink itself (see [docs/stream-hub.md](docs/stream-hub.md)).
+
+The Docker image runs this as its `HEALTHCHECK`. Docker only marks the
+container unhealthy; something else has to restart it, such as Kubernetes (see
+the example manifest) or the watchdog of the Home Assistant add-on.
 
 ### Docker
 
