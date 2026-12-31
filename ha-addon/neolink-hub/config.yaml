@@ -1,5 +1,5 @@
 name: Neolink Hub
-version: "0.6.3-hub.2"
+version: "0.6.3-hub.3"
 slug: neolink_hub
 description: RTSP bridge for Reolink cameras that only speak Baichuan (port 9000), such as the E1 and battery cameras
 url: https://github.com/calebdame/neolink-hub/tree/master/ha-addon/neolink-hub
