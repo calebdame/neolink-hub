@@ -40,6 +40,7 @@ mod battery;
 mod cmdline;
 mod common;
 mod config;
+mod healthcheck;
 #[cfg(feature = "gstreamer")]
 mod image;
 mod mqtt;
@@ -65,13 +66,18 @@ pub(crate) type AnyResult<T> = Result<T, anyhow::Error>;
 async fn main() -> Result<()> {
     env_logger::Builder::from_env(Env::default().default_filter_or("info")).init();
 
+    let opt = Opt::parse();
+    // Without a config, as it only reads heartbeats, and quietly, as it runs
+    // every few seconds
+    if let Some(Command::Healthcheck(opts)) = &opt.cmd {
+        return healthcheck::main(opts);
+    }
+
     info!(
         "neolink-hub {} {}",
         env!("NEOLINK_VERSION"),
         env!("NEOLINK_PROFILE")
     );
-
-    let opt = Opt::parse();
 
     let conf_path = opt.config.context("Must supply --config file")?;
     let mut config = Config::from_toml(
@@ -96,6 +102,10 @@ async fn main() -> Result<()> {
     };
     if timeout.is_some() && long_running {
         warn!("--timeout only applies to one-shot commands; ignoring it");
+    }
+    if long_running {
+        healthcheck::start();
+        beat_while_alive(neo_reactor.clone());
     }
 
     match opt.cmd {
@@ -159,9 +169,28 @@ async fn main() -> Result<()> {
         Some(Command::Users(opts)) => {
             one_shot(timeout, users::main(opts, neo_reactor.clone())).await?;
         }
+        // Handled above, before the config is read
+        Some(Command::Healthcheck(opts)) => healthcheck::main(&opts)?,
     }
 
     Ok(())
+}
+
+/// Beats for the healthcheck while the reactor answers: neither it nor the
+/// async runtime froze
+fn beat_while_alive(reactor: NeoReactor) {
+    tokio::spawn(async move {
+        let heartbeat = healthcheck::Heartbeat::new("neolink", "neolink");
+        let mut ticks = tokio::time::interval(std::time::Duration::from_secs(1));
+        loop {
+            ticks.tick().await;
+            let answer =
+                tokio::time::timeout(std::time::Duration::from_secs(5), reactor.config()).await;
+            if let Ok(Ok(_)) = answer {
+                heartbeat.beat();
+            }
+        }
+    });
 }
 
 /// Run a one-shot command, giving up after `timeout` seconds if set.
